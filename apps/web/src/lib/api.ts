@@ -7,9 +7,12 @@ const auth = (): Record<string, string> => { const t = tabToken(); return t ? { 
 export async function read(r: Response) { const t = await r.text(); let j: any = null; try { j = t ? JSON.parse(t) : null } catch { /* a proxy's page */ } if (!r.ok) throw new ApiError(r.status, j?.error ?? { code: 'failed', message: 'Mirro is not answering properly. Try again.' }); return j }
 export async function api<T = any>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
   let r: Response
-  try { r = await fetch('/api' + path, { method, headers: { ...auth(), ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers }, body: body === undefined ? undefined : JSON.stringify(body) }) } catch { throw new ApiError(0, null) }
+  const raw = body instanceof Blob
+  try { r = await fetch('/api' + path, { method, headers: { ...auth(), ...(body === undefined ? {} : { 'content-type': raw ? 'application/octet-stream' : 'application/json' }), ...headers }, body: body === undefined ? undefined : raw ? body : JSON.stringify(body) }) } catch { throw new ApiError(0, null) }
   return read(r)
 }
+/** A file, for the person this tab belongs to. */
+export async function blob(path: string) { const r = await fetch('/api' + path, { headers: auth() }); if (!r.ok) throw new ApiError(r.status, null); return r.blob() }
 export type Early = { id: string; board: Promise<Response>; ticket: Promise<Response>; me: Promise<Response> }
 /** What the inline script asked for before this code arrived. Each answer is used once. */
 export function early(what: 'board' | 'ticket' | 'me', id?: string): Promise<any> | null {

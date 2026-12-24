@@ -2,13 +2,14 @@ import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/pro
 import { IndexeddbPersistence } from 'y-indexeddb'
 import { Awareness } from 'y-protocols/awareness'
 import * as Y from 'yjs'
-import { apply, combine, flipRun, isEmpty, listObjects, objectsOf, revert, runsOf, toJson, type Changeset, type ObjectJson, type Ops, type Run } from '@mirro/board'
-import { LIMITS, USER_COLOURS, can, newId, type BoardEvent, type BoardObject, type Job, type Role, type Thread } from '@mirro/contracts'
+import { apply, combine, flipRun, isEmpty, listObjects, lookOf, objectsOf, revert, runsOf, toJson, type Changeset, type ObjectJson, type Ops, type Run } from '@mirro/board'
+import { LIMITS, PLAIN, USER_COLOURS, can, newId, type BoardEvent, type BoardObject, type Job, type Look, type Role, type Thread } from '@mirro/contracts'
 import { ApiError, api, early } from '../lib/api.ts'
 import { first, forget, keep, localKey, plural, toasts, who } from '../lib/app.svelte.ts'
 
 export type Details = { id: string; title: string; role: Role; workspace: { id: string; slug: string; name: string; role: Role | null }; workspace_access: Role | null; links_allowed: boolean; is_eval: boolean; trashed_at: string | null; starred: boolean; object_count: number; layout: number[][] }
-export type Peer = { client: number; id: string; name: string; colour: string; role: Role; cursor?: { x: number; y: number; /** the pointer has left the canvas */ off?: boolean } | null; selection?: string[]; editing?: string | null; view?: { x: number; y: number; z: number } }
+export type Timer = { /** when it ends */ end: number; ms: number }
+export type Peer = { client: number; id: string; name: string; colour: string; role: Role; cursor?: { x: number; y: number; /** the pointer has left the canvas */ off?: boolean; /** the laser is on */ down?: boolean } | null; /** what they are holding, or the stamp */ tool?: string; chat?: string | null; /** the newest reaction */ pop?: { n: number; e: string; x: number; y: number }; /** the newest part of a stroke that is still being drawn */ ink?: { id: string; c: string; w: number; m?: boolean; n: number; p: number[] } | null; selection?: string[]; editing?: string | null; view?: { x: number; y: number; z: number } }
 type Entry = { cs: Changeset } | { run: string }
 type Report = { sent: number; received: number; lost: { id: string; object: BoardObject }[] }
 const ME = 'me' // the origin of this browser's own edits
@@ -31,6 +32,8 @@ export class Session {
   jobs = $state.raw<Job[]>([])
   threads = $state.raw<Thread[]>([])
   runs = $state.raw<Run[]>([])
+  look = $state.raw<Look>(PLAIN)
+  timer = $state.raw<Timer | null>(null)
   names = $state.raw(new Map<string, { name: string; colour: string }>())
   undoable = $state(0)
   redoable = $state(0)
@@ -70,6 +73,7 @@ export class Session {
       if (tr.origin === ME || !this.synced) return
       for (const k of e.keysChanged) { const r = runsOf(this.doc).get(k); if (r) this.#ran(r, e.changes.keys.get(k)?.action === 'add') }
     })
+    this.doc.getMap('meta').observe(() => this.#meta())
     this.awareness.on('change', () => this.#peers())
     this.awareness.setLocalStateField('cursor', null)
     const on = (t: EventTarget, e: string, f: () => void) => { t.addEventListener(e, f); this.#offs.push(() => t.removeEventListener(e, f)) }
@@ -130,6 +134,7 @@ export class Session {
   #lost() { this.phase = 'denied'; this.synced = false; this.#ws?.disconnect(); void this.#store.destroy().then(() => forget(this.#key)) }
   #open(how: 'local' | 'server') {
     if (this.ready) return
+    this.#meta()
     this.ready = true; performance.mark('mirro:document'); this.runs = [...runsOf(this.doc).values()].sort((a, b) => (a.at < b.at ? 1 : -1))
     this.onObjects(objectsOf(this.doc).keys(), { local: false, run: false })
     if (how === 'local' && !this.synced && !navigator.onLine) this.phase = 'offline'
@@ -169,7 +174,7 @@ export class Session {
   /* ---------- people ---------- */
   #peers() {
     if (!this.synced) return
-    const list: Peer[] = []; for (const [client, s] of this.awareness.getStates() as Map<number, any>) if (client !== this.doc.clientID && s.user) list.push({ client, ...s.user, cursor: s.cursor, selection: s.selection, editing: s.editing, view: s.view })
+    const list: Peer[] = []; for (const [client, s] of this.awareness.getStates() as Map<number, any>) if (client !== this.doc.clientID && s.user) list.push({ client, ...s.user, cursor: s.cursor, selection: s.selection, editing: s.editing, view: s.view, tool: s.tool, chat: s.chat, pop: s.pop, ink: s.ink })
     for (const p of list) if (!this.names.has(p.id)) this.names = new Map(this.names).set(p.id, { name: p.name, colour: p.colour })
     this.#greet(list); this.people = this.#apart(list)
   }
@@ -186,12 +191,16 @@ export class Session {
     const came = list.filter(p => !this.#met!.has(p.id)); for (const p of came) this.#met.add(p.id)
     if (came.length && Date.now() - this.#metAt > 3000 && this.#met.size <= 9) toasts.show(`${came[0].name} is here`, { icon: 'users', ms: 3000 }) // those already here are not news
   }
-  share(field: 'cursor' | 'selection' | 'editing' | 'view', v: unknown) { this.awareness.setLocalStateField(field, v) }
+  share(field: 'cursor' | 'selection' | 'editing' | 'view' | 'tool' | 'chat' | 'pop' | 'ink', v: unknown) { this.awareness.setLocalStateField(field, v) }
   nameOf(by: string) { if (by === who.me?.user.id) return 'You'; if (by?.startsWith('run:')) return 'The facilitator'; return this.names.get(by)?.name ?? 'Someone' }
   /** Grouped, at most every ten seconds, for screen readers. */
   #announce() {
     this.#newsTimer ??= setTimeout(() => { this.#newsTimer = undefined; this.say = [...this.#news].map(([by, n]) => `${first(this.nameOf(by))} added ${plural(n, 'object')}`).join('. '); this.#news.clear() }, 10_000)
   }
+
+  /* ---------- the look and the timer: they belong to the board ---------- */
+  #meta() { const l = lookOf(this.doc), t = this.doc.getMap('meta').get('timer') as any; if (JSON.stringify(l) !== JSON.stringify(this.look)) this.look = l; this.timer = t && Number.isFinite(t.end) && Number.isFinite(t.ms) ? { end: t.end, ms: t.ms } : null }
+  setMeta(m: Partial<Look> & { timer?: Timer | null }) { if (!this.canEdit) return; const M = this.doc.getMap('meta'); this.doc.transact(() => { for (const [k, v] of Object.entries(m)) v === null ? M.delete(k) : M.set(k, v) }, ME) }
 
   /* ---------- editing and undo ---------- */
   get canEdit() { return can(this.role, 'object.write') && this.phase !== 'denied' }
