@@ -1,0 +1,1 @@
+{"name":"@mirro/worker","private":true,"type":"module","main":"index.ts","dependencies":{"@anthropic-ai/sdk":"^1.25.0","@mirro/board":"workspace:*","@mirro/contracts":"workspace:*","bullmq":"^6.9.0","elkjs":"^0.12.2","ioredis":"^6.2.0","postgres":"^4.3.0","zod":"^4.6.7"}}

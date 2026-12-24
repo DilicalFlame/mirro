@@ -1,0 +1,35 @@
+{
+  "name": "mirro",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.9.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node dev.ts",
+    "build": "pnpm --filter @mirro/web build",
+    "migrate": "node db/migrate.ts",
+    "seed": "node db/seed.ts",
+    "check": "tsc --noEmit -p . && pnpm --filter @mirro/web check",
+    "test": "vitest run --config tests/vitest.config.ts",
+    "test:e2e": "playwright test -c tests/playwright.config.ts",
+    "test:storm": "node tests/storm.ts"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@hocuspocus/provider": "^4.11.0",
+    "@mirro/board": "workspace:*",
+    "@mirro/contracts": "workspace:*",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "@types/ws": "^8.18.2",
+    "gsap": "^3.15.1",
+    "ioredis": "^6.2.0",
+    "postgres": "^4.3.0",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2",
+    "ws": "^8.23.4",
+    "yjs": "13.6.33"
+  }
+}

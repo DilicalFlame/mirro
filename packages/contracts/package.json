@@ -1,0 +1,1 @@
+{"name":"@mirro/contracts","private":true,"type":"module","main":"index.ts","exports":{".":"./index.ts","./*": "./*.ts"},"dependencies":{"zod":"^4.6.7"}}

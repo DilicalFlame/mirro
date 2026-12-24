@@ -1,0 +1,33 @@
+{
+  "name": "@mirro/web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "check": "svelte-check --threshold error"
+  },
+  "dependencies": {
+    "@hocuspocus/provider": "^4.11.0",
+    "@mirro/board": "workspace:*",
+    "@mirro/contracts": "workspace:*",
+    "jspdf": "^4.2.1",
+    "rbush": "^4.0.1",
+    "svg2pdf.js": "^2.10.0",
+    "y-indexeddb": "^9.0.12",
+    "y-protocols": "^1.0.7",
+    "yjs": "13.6.33"
+  },
+  "devDependencies": {
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "@fontsource/ibm-plex-sans": "^5.3.1",
+    "@sveltejs/ts-content-mapper": "^0.2.2",
+    "@sveltejs/vite-plugin-svelte": "^7.4.0",
+    "@types/rbush": "^4.0.0",
+    "svelte": "^5.63.0",
+    "svelte-check": "^4.8.2",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vite-plugin-pwa": "^2.0.0"
+  }
+}
