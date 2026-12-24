@@ -1,0 +1,59 @@
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
+import type { Redis } from 'ioredis'
+import type { Ticket } from './index.ts'
+
+/* What the servers share. Never imported by the browser. */
+export function env<K extends string>(...names: K[]): Record<K, string> {
+  const missing = names.filter(n => !process.env[n])
+  if (missing.length) { console.error('Missing settings: ' + missing.join(', ') + '. See .env.example.'); process.exit(1) }
+  return Object.fromEntries(names.map(n => [n, process.env[n]!])) as Record<K, string>
+}
+/** JSON lines with ids. Note text is never logged. */
+export const log = (msg: string, data: Record<string, unknown> = {}) => console.log(JSON.stringify({ at: new Date().toISOString(), msg, ...data, ...(data.error instanceof Error ? { error: data.error.message } : {}) }))
+
+export const sameText = (a: string, b: string) => { const h = (s: string) => createHash('sha256').update(s).digest(); return timingSafeEqual(h(a), h(b)) }
+const mac = (body: string, secret: string) => createHmac('sha256', secret).update(body).digest('base64url')
+export const TICKET_LIFE = 60_000
+export function signTicket(t: Omit<Ticket, 'exp'>, secret: string) { const body = Buffer.from(JSON.stringify({ ...t, exp: Date.now() + TICKET_LIFE })).toString('base64url'); return body + '.' + mac(body, secret) }
+export function readTicket(s: string, secret: string): Ticket | null {
+  const [body, sig] = String(s).split('.')
+  if (!body || !sig || !sameText(sig, mac(body, secret))) return null
+  const t = JSON.parse(Buffer.from(body, 'base64url').toString()) as Ticket
+  return t.exp > Date.now() ? t : null
+}
+
+/* ---------- the way to the sync service ---------- */
+export class SyncError extends Error { status: number; body: any; constructor(status: number, body: any) { super(body?.code ?? 'sync ' + status); this.status = status; this.body = body } }
+const ALIVE = 'sync:alive'
+export const beat = (r: Redis, id: string, url: string) => r.zadd(ALIVE, Date.now(), id + ' ' + url)
+export const unbeat = (r: Redis, id: string, url: string) => r.zrem(ALIVE, id + ' ' + url)
+export type Instance = { id: string; url: string }
+
+/** Server-side calls about a board always go to one instance, so a read straight after a write sees it. */
+export function syncClient(redis: Redis, key: string) {
+  let known: Instance[] = [], at = 0
+  async function instances(fresh = false) {
+    if (!fresh && Date.now() - at < 500) return known
+    try { known = (await redis.zrangebyscore(ALIVE, Date.now() - 3000, '+inf')).map(s => { const i = s.indexOf(' '); return { id: s.slice(0, i), url: s.slice(i + 1) } }); at = Date.now() } catch { /* Redis is away: the last known list still serves */ }
+    return known
+  }
+  const rank = (board: string, i: Instance) => createHash('sha256').update(board + i.id).digest('hex')
+  const home = (board: string, list: Instance[]) => [...list].sort((a, b) => (rank(board, a) < rank(board, b) ? -1 : 1)) // only the boards of a lost instance move
+  async function call(url: string, method: string, body?: unknown, ms = 15_000) {
+    const res = await fetch(url, { method, headers: { 'x-internal-key': key, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(ms) })
+    const json = await res.json().catch(() => null)
+    if (!res.ok) throw new SyncError(res.status, json)
+    return json
+  }
+  async function board(id: string, path: string, method = 'GET', body?: unknown) {
+    // Every call is safe to repeat: creates carry ids and runs are applied once.
+    for (let i = 0; ; i++) {
+      const [h] = home(id, await instances(i > 0))
+      try { if (h) return await call(`${h.url}/internal/boards/${id}/${path}`, method, body) } catch (e) { if (e instanceof SyncError && e.status !== 503) throw e }
+      if (i >= 8) throw new SyncError(503, { code: 'sync_unavailable' })
+      await new Promise(r => setTimeout(r, 150 + 100 * i))
+    }
+  }
+  return { board, instances, call }
+}
+export type Sync = ReturnType<typeof syncClient>
