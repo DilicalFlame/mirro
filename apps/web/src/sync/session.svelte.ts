@@ -3,7 +3,7 @@ import { IndexeddbPersistence } from 'y-indexeddb'
 import { Awareness } from 'y-protocols/awareness'
 import * as Y from 'yjs'
 import { apply, combine, flipRun, isEmpty, listObjects, objectsOf, revert, runsOf, toJson, type Changeset, type ObjectJson, type Ops, type Run } from '@mirro/board'
-import { LIMITS, can, newId, type BoardEvent, type BoardObject, type Job, type Role, type Thread } from '@mirro/contracts'
+import { LIMITS, USER_COLOURS, can, newId, type BoardEvent, type BoardObject, type Job, type Role, type Thread } from '@mirro/contracts'
 import { ApiError, api, early } from '../lib/api.ts'
 import { first, forget, keep, localKey, plural, toasts, who } from '../lib/app.svelte.ts'
 
@@ -171,7 +171,20 @@ export class Session {
     if (!this.synced) return
     const list: Peer[] = []; for (const [client, s] of this.awareness.getStates() as Map<number, any>) if (client !== this.doc.clientID && s.user) list.push({ client, ...s.user, cursor: s.cursor, selection: s.selection, editing: s.editing, view: s.view })
     for (const p of list) if (!this.names.has(p.id)) this.names = new Map(this.names).set(p.id, { name: p.name, colour: p.colour })
-    this.people = list
+    this.#greet(list); this.people = this.#apart(list)
+  }
+  /** Nobody looks like me or like another while there are colours left: a taken colour is swapped for a free one. */
+  #apart(list: Peer[]) {
+    const mine = who.me!.user, got = new Map([[mine.id, mine.colour]])
+    for (const p of [...list].sort((a, b) => (a.id < b.id ? -1 : 1))) if (!got.has(p.id)) { const used = new Set(got.values()); got.set(p.id, used.has(p.colour) ? USER_COLOURS.find(c => !used.has(c)) ?? p.colour : p.colour) }
+    return list.map(p => ({ ...p, colour: got.get(p.id)! }))
+  }
+  /** Says who came in, once for each person, and not in a crowd. */
+  #met: Set<string> | null = null; #metAt = 0
+  #greet(list: Peer[]) {
+    if (!this.#met) { this.#met = new Set([who.me!.user.id]); this.#metAt = Date.now() }
+    const came = list.filter(p => !this.#met!.has(p.id)); for (const p of came) this.#met.add(p.id)
+    if (came.length && Date.now() - this.#metAt > 3000 && this.#met.size <= 9) toasts.show(`${came[0].name} is here`, { icon: 'users', ms: 3000 }) // those already here are not news
   }
   share(field: 'cursor' | 'selection' | 'editing' | 'view', v: unknown) { this.awareness.setLocalStateField(field, v) }
   nameOf(by: string) { if (by === who.me?.user.id) return 'You'; if (by?.startsWith('run:')) return 'The facilitator'; return this.names.get(by)?.name ?? 'Someone' }
