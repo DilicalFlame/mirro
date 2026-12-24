@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { lookup } from 'node:dns'
 import { get } from 'node:https'
 import { gunzipSync } from 'node:zlib'
@@ -44,7 +45,7 @@ export async function framed(link: string, own: string): Promise<boolean> {
       if (!outside(u)) return true
       const { status, headers } = await ask(u), to = [headers.location].flat()[0]
       if (status >= 300 && status < 400 && to) { u = new URL(to, u); continue }
-      return status >= 400 || mayFrame(headers, own)
+      return !headers['x-amzn-waf-action'] && mayFrame(headers, own) // on an error too: a robot check that refuses stands before a page that does
     }
   } catch { /* as if it had not answered */ }
   return true
@@ -65,13 +66,36 @@ export function about(html: string, at: string): { title: string; pictures: stri
   for (const k of ['og:image:secure_url', 'og:image', 'twitter:image', 'twitter:image:src', 'image', 'apple-touch-icon']) try { const u = said.get(k); if (u) urls.push(new URL(u, at).href.replace(/^http:/, 'https:')) } catch { /* no address */ }
   return { title: (said.get('og:title') || plain(/<title\b[^>]{0,500}>([^<]{0,2000})/i.exec(html)?.[1] ?? '')).slice(0, 120), pictures: [...new Set(urls)].slice(0, 3) }
 }
+/** The text of a page, and where it was in the end. Null for anything else than a page. */
+async function read(link: string, max: number): Promise<{ html: string; at: string } | null> {
+  const p = await load(new URL(link), max), type = String(p.headers['content-type'] ?? ''); if (!/html/i.test(type)) return null
+  const body = p.headers['content-encoding'] === 'gzip' ? gunzipSync(p.body, { maxOutputLength: 3_000_000 }) : p.body, set = /charset=["']?([\w-]{1,20})/i.exec(type + body.toString('latin1', 0, 2000))?.[1] ?? 'utf-8'; let html: string; try { html = new TextDecoder(set).decode(body) } catch { html = body.toString() }
+  return { html, at: p.at.href }
+}
 /** Name and picture of a page, as far as it gives any. `fits` says whether the bytes are a picture we keep. */
 export async function preview(link: string, max: number, fits: (b: Buffer) => boolean): Promise<{ title: string; picture: Buffer | null }> {
   try {
-    const p = await load(new URL(link), 600_000), type = String(p.headers['content-type'] ?? ''); if (!/html/i.test(type)) return { title: '', picture: null }
-    const body = p.headers['content-encoding'] === 'gzip' ? gunzipSync(p.body, { maxOutputLength: 3_000_000 }) : p.body, set = /charset=["']?([\w-]{1,20})/i.exec(type + body.toString('latin1', 0, 2000))?.[1] ?? 'utf-8'; let html: string; try { html = new TextDecoder(set).decode(body) } catch { html = body.toString() }
-    const { title, pictures } = about(html, p.at.href)
+    const p = await read(link, 600_000); if (!p) return { title: '', picture: null }
+    const { title, pictures } = about(p.html, p.at)
     for (const u of pictures) { const got = await load(new URL(u), max + 1).catch(() => null); if (got && got.body.length <= max && fits(got.body)) return { title, picture: got.body } }
     return { title, picture: null }
   } catch { return { title: '', picture: null } }
+}
+
+/* ---------- a page that refuses to be framed, as a copy ---------- */
+/* The only script that runs in a copy. It tells the board where a link or a search leads, and how much there is to see, and shows what the page's own script would have faded in. */
+const GUIDE = `const say=m=>parent.postMessage({mirro:m},'*'),home=document.baseURI.split('#')[0]
+addEventListener('click',e=>{const a=e.target.closest?.('a[href],area[href]');if(!a||e.ctrlKey||e.metaKey||e.shiftKey)return;const u=new URL(a.getAttribute('href'),document.baseURI);if(!/^https?:$/.test(u.protocol))return;e.preventDefault();if(u.hash&&u.href.split('#')[0]===home)document.getElementById(decodeURIComponent(u.hash.slice(1)))?.scrollIntoView();else say({go:u.href})},true)
+addEventListener('submit',e=>{e.preventDefault();const f=e.target;if((f.getAttribute('method')||'get').toLowerCase()!=='get')return say({form:1});const u=new URL(f.getAttribute('action')||home,document.baseURI);u.search=new URLSearchParams([...new FormData(f,e.submitter)].filter(x=>typeof x[1]==='string'));say({go:u.href})},true)
+const fade=()=>{for(const e of document.querySelectorAll('body *')){const c=getComputedStyle(e);if(c.opacity==='0'&&c.visibility==='visible'&&/static|relative/.test(c.position)&&!/^(INPUT|SELECT)$/.test(e.tagName)){e.style.setProperty('opacity','1','important');e.style.setProperty('transform','none','important')}}}
+const seen=()=>{fade();say({seen:document.body?document.body.innerText.trim().length:0})};document.readyState==='complete'?seen():addEventListener('load',seen);setTimeout(seen,5000)`
+/** The code of a page, made to stand on its own: addresses lead to its site, and none of its own scripts run. They fail away from home, and would be strangers here. */
+export function standalone(html: string, at: string, nonce = randomBytes(16).toString('base64')): string {
+  const own = /<base\s[^<>]{0,1500}?href\s{0,9}=\s{0,9}["']?([^"'\s>]{1,2000})/i.exec(html)?.[1]; let base = at; try { const u = new URL(plain(own ?? ''), at); if (own && u.protocol === 'https:') base = u.href } catch { /* no address */ }
+  const rest = html.replace(/^\s*<!doctype[^>]{0,500}>/i, '').replace(/<meta\s[^<>]{0,1500}>/gi, t => (/http-equiv/i.test(t) && /refresh|content-security-policy/i.test(t) ? '' : t))
+  return `<!doctype html><meta http-equiv="content-security-policy" content="script-src 'nonce-${nonce}'; object-src 'none'; form-action 'none'"><base href="${base.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"><meta name="referrer" content="no-referrer"><script nonce="${nonce}">${GUIDE}</script>${rest}`
+}
+/** A copy of a page to show in a sandbox. Null when the site gives us none. */
+export async function copy(link: string): Promise<{ html: string; url: string } | null> {
+  try { const p = await read(link.replace(/^http:/i, 'https:'), 4_000_000); return p && { html: standalone(p.html, p.at), url: p.at } } catch { return null }
 }

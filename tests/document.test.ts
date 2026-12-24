@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { about, framed, isPublic, mayFrame } from '../apps/api/frame.ts'
+import { about, framed, isPublic, mayFrame, standalone } from '../apps/api/frame.ts'
 import { FILLS, GRIDS, PALETTE, PLAIN, SHAPES, STROKES, THEMES, contrast, inkOn, paletteOf, type BoardObject, type ThemeId } from '@mirro/contracts'
 import { fromExcalidraw as excali, fromMermaid, mirrored, address, addLine, cellAt, fitRows, fromSheet, gridOf, moveLine, removeLine, roughly, siteOf, sizeLine, wordsOf, upright, reboxed, leaning, extent, anchor, apply, applyRun, boundsOf, clusterLayout, combine, complete, connectorPoints, difference, docFrom, flipRun, fromExcalidraw, guess, inkBox, inkPoints, insideOutline, listObjects, lookOf, objectsOf, outline, overlaps, removal, revert, template, toSvg, valid } from '@mirro/board'
 
@@ -221,3 +221,10 @@ test('Mermaid: a flowchart becomes shapes and lines; anything else is left alone
   const at = performance.now(); fromMermaid('graph TD\n' + 'A -- ' + 'x '.repeat(25_000)); expect(performance.now() - at).toBeLessThan(2000)
 })
 test('Excalidraw: groups and opacity come along', () => { const e = (id: string) => ({ id, type: 'rectangle', x: 0, y: 0, width: 50, height: 50, groupIds: ['in', 'out'], opacity: 40 }); expect(excali(JSON.stringify({ type: 'excalidraw', elements: [e('a'), e('b')] }))!.objects.map(o => o.style)).toEqual([{ group: 'out', opacity: 40 }, { group: 'out', opacity: 40 }]) })
+
+test('a copy of a page stands on its own: its addresses lead home, and only our own script may run', () => {
+  const c = standalone('<!DOCTYPE html PUBLIC "x"><html lang="de"><head><META http-equiv="Refresh" content="0;url=/x"><meta http-equiv=Content-Security-Policy content="script-src *"><meta charset="utf-8"><base href="/sub/?a=1&amp;b=2"><script>stolen()</script></head><body>Hi</body></html>', 'https://a.test/page', 'NONCE')
+  expect(c.startsWith(`<!doctype html><meta http-equiv="content-security-policy" content="script-src 'nonce-NONCE';`)).toBe(true); expect(c).toContain('<base href="https://a.test/sub/?a=1&amp;b=2">'); expect(c.match(/http-equiv/gi)).toHaveLength(1); expect(c).toContain('<meta charset="utf-8">'); expect(c.match(/<!doctype/gi)).toHaveLength(1)
+  expect(standalone('<base href="javascript:alert(1)">', 'https://a.test/"><script>')).toContain('<base href="https://a.test/&quot;><script>">'); expect(standalone('', 'https://a.test/')).not.toBe(standalone('', 'https://a.test/'))
+  const at = performance.now(); standalone('<meta '.repeat(600_000), 'https://a.test'); standalone('<base '.repeat(600_000), 'https://a.test'); expect(performance.now() - at).toBeLessThan(1500)
+})

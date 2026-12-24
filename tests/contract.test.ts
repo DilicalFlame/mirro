@@ -260,3 +260,7 @@ test('voting: secret until it ends, counted by the server, and open to commenter
   const other = await evalSession(); expect((await put(other.owner_token, id, 'o_1', 1)).status).toBe(404); expect((await call(other.owner_token, 'DELETE', `/api/boards/${other.board_id}/votes/${id}`)).status).toBe(204); expect((await call(s.viewer_token, 'GET', V)).body.round.totals).toMatchObject({ o_1: 3 })
   expect((await call(s.editor_token, 'POST', V, { each: 5 })).status).toBe(201); expect((await call(s.editor_token, 'GET', V)).body).toMatchObject({ mine: {}, round: { each: 5, open: true } })
 })
+test('the copy of a page: for people who are signed in, and never from inside our own network', async () => {
+  const s = await evalSession(), ask = (t: string | null, url: string) => call(t, 'GET', '/api/page?url=' + encodeURIComponent(url)); expect((await ask(null, 'https://a.test')).status).toBe(401); expect((await ask(s.viewer_token, 'javascript:alert(1)')).status).toBe(400)
+  for (const no of ['https://127.0.0.1/', 'https://localhost/', 'http://localhost:3000/healthz', 'https://169.254.169.254/']) { const r = await ask(s.viewer_token, no); expect(r.status === 400 || r.body.html === null, no).toBe(true) }
+})

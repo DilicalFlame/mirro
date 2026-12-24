@@ -3,7 +3,7 @@ import { streamSSE } from 'hono/streaming'
 import { Queue } from 'bullmq'
 import { LIMITS, http, newId, type BoardObject, type Job, type Thread } from '@mirro/contracts'
 import { address as webAddress, wordsOf } from '@mirro/board'
-import { framed } from './frame.ts'
+import { copy, framed } from './frame.ts'
 import { E, Oops, body, cur, idFor, missing, need, notify, page, paged, peopleOf, signedIn, sql, sub, sync, toBoard, toUser, tooLow, unread, type Board, type C, type Env, SITE, hash, limit, redis } from './core.ts'
 
 /* ---------- comments ---------- */
@@ -78,6 +78,11 @@ export const frames = new Hono<Env>().use(signedIn).get('/frame', async c => {
   const link = webAddress(c.req.query('url') ?? ''); if (!link) throw new Oops(400, 'invalid', 'This is not a web address.')
   const k = 'frame:' + hash(link), had = await redis.get(k).catch(() => null); if (had) return c.json({ ok: had === '1' })
   await limit('frame:' + c.get('user').id, 60, 60); const ok = await framed(link, SITE); await redis.set(k, ok ? '1' : '0', 'EX', 3600).catch(() => {}); return c.json({ ok })
+})
+/** The code of a page whose site refuses to be framed. As JSON, so it never becomes a page of our own address. */
+.get('/page', async c => {
+  const link = webAddress(c.req.query('url') ?? ''); if (!link) throw new Oops(400, 'invalid', 'This is not a web address.')
+  await limit('page:' + c.get('user').id, 60, 60); return c.json((await copy(link)) ?? { html: null })
 })
 export const notifications = new Hono<Env>()
   .use('*', signedIn)
