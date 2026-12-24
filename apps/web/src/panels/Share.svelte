@@ -1,0 +1,32 @@
+<script lang="ts">
+  import { can, type Role } from '@mirro/contracts'
+  import { api } from '../lib/api.ts'
+  import { copyText, plural, toasts, who } from '../lib/app.svelte.ts'
+  import type { Session } from '../sync/session.svelte.ts'
+  import Avatar from '../ui/Avatar.svelte'
+  import Dialog from '../ui/Dialog.svelte'
+  import Icon from '../ui/Icon.svelte'
+  import Menu from '../ui/Menu.svelte'
+  import RoleMenu from '../ui/RoleMenu.svelte'
+  let { s, onclose }: { s: Session; onclose: () => void } = $props()
+  type M = { user: { id: string; name: string; colour: string; email?: string }; role: Role; via: string; given: Role | null }
+  const d = $derived(s.details!), own = $derived(can(s.role, 'board.share')), me = who.me!.user.id
+  let items = $state.raw<M[] | null>(null), links = $state.raw<any[]>([]), team = $state.raw<any[]>([]), q = $state(''), chosen = $state.raw<any>(null), role = $state<Role>('editor'), last = $state<number | null>(null)
+  const load = () => Promise.all([api('GET', `/boards/${s.id}/members`).then(r => (items = r.items)), own ? api('GET', `/boards/${s.id}/links`).then(r => (links = r.items)) : null, own && d.workspace.role ? api('GET', `/workspaces/${d.workspace.id}/members`).then(r => (team = r.items)) : null]).catch(e => toasts.fail(e))
+  load()
+  const found = $derived(q.trim() && !chosen ? team.filter(t => (t.user.name + ' ' + t.user.email).toLowerCase().includes(q.trim().toLowerCase())).slice(0, 5) : [])
+  const run = async (f: () => Promise<unknown>) => { try { await f() } catch (e) { toasts.fail(e) } await load() }
+  function add() { const p = chosen ?? found[0]; if (!p) return toasts.show(q.trim() ? 'Nobody in the workspace matches' : 'Type a name first', { detail: q.trim() ? `Invite them to ${d.workspace.name} first, or make a share link.` : undefined, tone: 'bad' }); void run(() => api('PUT', `/boards/${s.id}/members/${p.user.id}`, { role })).then(() => { q = ''; chosen = null }) }
+  const word: Record<string, string> = { viewer: 'Can view', commenter: 'Can comment', editor: 'Can edit' }
+  const make = (r: Role) => run(async () => { const l = await api('POST', `/boards/${s.id}/links`, { role: r, expires_at: last ? new Date(Date.now() + last * 864e5).toISOString() : null }); await copyText(l.url, 'New link copied') })
+</script>
+<Dialog title="Share {d.title}" {onclose} wide={520}>
+  {#if own && d.workspace.role}<form class="row add" onsubmit={e => { e.preventDefault(); add() }}><div class="in row grow"><input data-focus placeholder="Add people by name or email" aria-label="Add people by name or email" bind:value={q} oninput={() => (chosen = null)} autocomplete="off" /><RoleMenu value={role} onpick={r => (role = r!)} /></div><button class="btn primary">Add</button>{#if found.length}<div class="float fd">{#each found as f (f.user.id)}<button type="button" onclick={() => { chosen = f; q = f.user.name }}><Avatar name={f.user.name} colour={f.user.colour} size={24} /><span class="grow cut">{f.user.name}</span><span class="small dim cut">{f.user.email}</span></button>{/each}</div>{/if}</form>{:else if !own}<p class="dim" style="margin-bottom:12px">Only owners can change who has access.</p>{/if}
+  <ul class="pp">{#each items ?? [] as m (m.user.id)}<li class="between"><span class="row" style="gap:11px;min-width:0"><Avatar name={m.user.name} colour={m.user.colour} size={28} /><span class="cut">{m.user.name}{m.user.id === me ? ' (you)' : ''}{#if m.via === 'link'}<span class="small dim">, through a link</span>{/if}</span></span><RoleMenu value={m.role} label="Role of {m.user.name}" disabled={!own || m.via === 'link'} onpick={r => run(() => api('PUT', `/boards/${s.id}/members/${m.user.id}`, { role: r }))} remove={m.given ? { label: 'Remove the role given here', run: () => run(() => api('DELETE', `/boards/${s.id}/members/${m.user.id}`)) } : undefined} /></li>{/each}
+    {#if !items}{#each Array(3)}<li><div class="skel" style="height:28px"></div></li>{/each}{/if}
+    <li class="between"><span class="row" style="gap:11px"><Avatar name={d.workspace.name.slice(0, 1)} size={28} />Everyone in {d.workspace.name}</span><RoleMenu value={d.workspace_access} roles={['editor', 'commenter', 'viewer']} none label="Everyone in {d.workspace.name}" disabled={!own} onpick={r => run(async () => { await api('PATCH', '/boards/' + s.id, { workspace_access: r }); s.patchDetails({ workspace_access: r }) })} /></li></ul>
+  {#if own}<h3 style="margin:18px 0 8px">Share links</h3>
+    {#if !d.links_allowed}<p class="dim small">Links are turned off in this workspace.</p>{:else}<ul class="pp">{#each links as l (l.id)}<li class="between"><span class="tag">{word[l.role]}</span><span class="grow cut"><span class="cut">{l.url.replace(/^https?:\/\//, '')}</span><br /><span class="small dim">{l.expires_at ? `Ends ${new Date(l.expires_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}` : l.uses ? `Opened by ${plural(l.uses, 'person', 'people')}` : 'Not opened yet'}</span></span><button class="btn" onclick={() => copyText(l.url, 'Link copied')}>Copy</button><button class="link bad" onclick={() => run(() => api('DELETE', '/links/' + l.id))}>Turn off</button></li>{/each}</ul>
+      <div class="row" style="margin-top:6px"><Menu label="New link" cls="link">{#snippet trigger()}<span class="row" style="gap:5px"><Icon name="plus" size={15} />New link</span>{/snippet}{#snippet children(close)}{#each ['viewer', 'commenter', 'editor'] as const as r}<button role="menuitem" onclick={() => { close(); void make(r) }}><Icon name="link" />{word[r]}</button>{/each}<hr />{#each [[null, 'Does not end'], [7, 'Ends in 7 days'], [30, 'Ends in 30 days']] as const as [n, t]}<button role="menuitemradio" aria-checked={last === n} onclick={() => (last = n)}><span style="width:18px">{#if last === n}<Icon name="check" size={15} />{/if}</span>{t}</button>{/each}{/snippet}</Menu></div>{/if}{/if}
+  <footer><button class="btn primary" onclick={onclose}>Done</button></footer></Dialog>
+<style>.add{position:relative;margin-bottom:12px}.add input{border:0;outline:0;flex:1;min-width:0}.add .in{padding:0 4px 0 11px}.fd{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:3;padding:5px}.fd button{display:flex;gap:9px;align-items:center;width:100%;padding:6px 8px;border-radius:5px}.fd button:hover,.fd button:focus{background:var(--cobalt-soft);outline:0}.pp{display:grid;gap:8px}.pp li{min-height:34px}</style>

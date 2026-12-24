@@ -1,0 +1,7 @@
+<script lang="ts">
+  import Dialog from '../ui/Dialog.svelte'
+  let { onclose }: { onclose: () => void } = $props()
+  const T = [['Select', 'V'], ['Sticky note', 'N'], ['Next note beside it', 'Tab'], ['Rectangle', 'R'], ['Ellipse', 'O'], ['Text', 'T'], ['Connector', 'C'], ['Frame', 'F'], ['Comment', 'M'], ['Delete', 'Del']], C = [['Pan', 'Space drag'], ['Zoom', 'Ctrl wheel'], ['Fit the board', 'Shift 1'], ['Fit the selection', 'Shift 2'], ['Undo', 'Ctrl Z'], ['Redo', 'Ctrl Shift Z'], ['Duplicate', 'Ctrl D'], ['Group into a frame', 'Ctrl G'], ['Facilitator', 'Ctrl J'], ['Search', 'Ctrl K']]
+</script>
+<Dialog title="Keyboard shortcuts" {onclose} wide={620}><div class="g">{#each [['Tools', T], ['Canvas', C]] as const as [h, l]}<section><h3>{h}</h3><dl>{#each l as [n, k]}<div class="between"><dt>{n}</dt><dd><kbd>{k}</kbd></dd></div>{/each}</dl></section>{/each}</div><p class="small dim" style="margin-top:14px">On a Mac, Ctrl is Command. Hold Alt while moving to turn off snapping.</p><p class="ft"><b class="b">Reading with a keyboard?</b> Tab moves between objects, Enter opens one, arrows move it.</p></Dialog>
+<style>.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:4px 32px}h3{margin-bottom:4px;color:var(--slate)}dl>div{padding:6px 0;border-bottom:1px solid var(--line)}dd{margin:0}.ft{border-top:1px solid var(--line);margin-top:14px;padding-top:14px}</style>

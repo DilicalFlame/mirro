@@ -1,0 +1,19 @@
+<script lang="ts">
+  import { boundsOf } from '@mirro/board'
+  import { PALETTE } from '@mirro/contracts'
+  import type { Board } from '../canvas/board.svelte.ts'
+  let { b }: { b: Board } = $props()
+  let cv: HTMLCanvasElement, raf = 0, box = { x: 0, y: 0, w: 1, h: 1 }, k = 1; const W = 184, H = 120
+  $effect(() => { void [b.rev, b.view]; raf ||= requestAnimationFrame(() => { raf = 0; if (cv) draw() }) })
+  function draw() {
+    const all = b.stage.bounds(), v = b.stage.view(), u = boundsOf([...(all ? [all] : []), v])!, c = cv.getContext('2d')!, d = devicePixelRatio || 1; if (cv.width !== W * d) { cv.width = W * d; cv.height = H * d }
+    k = Math.min((W - 16) / u.w, (H - 16) / u.h); box = { x: u.x - (W / k - u.w) / 2, y: u.y - (H / k - u.h) / 2, w: 0, h: 0 }
+    c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, W, H); const r = (o: { x: number; y: number; w: number; h: number }) => [(o.x - box.x) * k, (o.y - box.y) * k, Math.max(1, o.w * k), Math.max(1, o.h * k)] as const
+    for (const o of b.stage.objs.values()) if (o.type === 'frame') { c.fillStyle = '#fff'; c.strokeStyle = PALETTE.edge; c.fillRect(...r(o)); c.strokeRect(...r(o)) }
+    for (const o of b.stage.objs.values()) if (o.type !== 'frame' && o.type !== 'connector' && o.type !== 'text') { c.fillStyle = o.fill === 'canary' ? PALETTE.canary : PALETTE.edge; c.fillRect(...r(o)) }
+    c.strokeStyle = PALETTE.cobalt; c.lineWidth = 1.5; c.strokeRect(...r(v)); c.lineWidth = 1
+  }
+  function go(e: PointerEvent) { if (e.type === 'pointermove' && !e.buttons) return; const r = cv.getBoundingClientRect(), z = b.view.z; b.follow = null; if (e.type === 'pointerdown') cv.setPointerCapture(e.pointerId); b.stage.setCamera({ z, x: box.x + (e.clientX - r.left) / k - b.stage.w / 2 / z, y: box.y + (e.clientY - r.top) / k - b.stage.h / 2 / z }) }
+</script>
+<div class="float m chrome"><canvas bind:this={cv} style="width:{W}px;height:{H}px" aria-label="Map of the board" onpointerdown={go} onpointermove={go}></canvas></div>
+<style>.m{position:absolute;right:14px;bottom:14px;z-index:4;padding:0;line-height:0;overflow:hidden}:global(.side) .m{right:354px}canvas{background:var(--canvas);cursor:pointer;touch-action:none}</style>

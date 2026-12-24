@@ -1,0 +1,41 @@
+<script lang="ts">
+  import { PALETTE, type Style } from '@mirro/contracts'
+  import { plural, router, toasts } from '../lib/app.svelte.ts'
+  import type { Board } from '../canvas/board.svelte.ts'
+  import { labelOf } from '../canvas/stage.ts'
+  import type { Session } from '../sync/session.svelte.ts'
+  import Icon from '../ui/Icon.svelte'
+  import Menu from '../ui/Menu.svelte'
+  let { b, s, offline }: { b: Board; s: Session; offline: boolean } = $props()
+  let w = $state(0), h = $state(0), linking = $state(false), url = $state(''), wrong = $state(false)
+  const list = $derived.by(() => { void b.rev; return b.picked() }), one = $derived(list.length === 1 ? list[0] : null), kind = $derived(one?.type), box = $derived.by(() => { void b.rev; return b.box(list) })
+  const notes = $derived(list.filter(o => o.type === 'sticky' && o.text.trim())), inside = $derived.by(() => { void b.rev; return kind === 'frame' ? b.objects().filter(o => o.frame === one!.id && o.type === 'sticky').length : 0 })
+  // above the selection; below it when there is no room; never outside the window
+  const at = $derived.by(() => { if (!box) return ''; const z = b.view.z, x = (box.x + box.w / 2 - b.view.x) * z - w / 2, top = (box.y - b.view.y) * z - h - (kind === 'frame' ? 40 : 30), under = (box.y + box.h - b.view.y) * z + 32, y = top >= 8 ? top : under + h < b.view.h - 8 ? under : 8; return `transform:translate(${Math.round(Math.max(8, Math.min(x, b.view.w - w - 8)))}px,${Math.round(Math.min(y, b.view.h - h - 8))}px)` })
+  const colours = [['canary', 'Yellow'], ['cobalt-soft', 'Light blue'], ['mist', 'Grey'], ['white', 'White']], st = $derived(one?.style ?? {} as Style)
+  $effect(() => { void b.sel; linking = false })
+  function setLink(e: Event) { e.preventDefault(); const u = url.trim(); if (u && !/^https?:\/\/[^\s]+$/i.test(u)) { wrong = true; return } b.restyle({ link: u || undefined }); linking = false }
+  const comment = () => { const o = one!, p = b.pinAt(o); b.stopEdit(); b.comment = { object_id: o.id, ...p } }
+  async function cluster() { const { start } = await import('./jobs.ts'); if (await start(s, { kind: 'cluster', object_ids: notes.map(n => n.id) })) router.set({ panel: 'ai', thread: null }) }
+</script>
+{#if box}<!-- svelte-ignore a11y_no_static_element_interactions --><div class="bar float chrome" style={at} bind:offsetWidth={w} bind:offsetHeight={h} onpointerdown={e => { e.stopPropagation(); if (!(e.target as Element).closest('input')) e.preventDefault() }} role="toolbar" aria-label="Selection" tabindex="-1">
+  {#snippet fills()}{#each colours as [c, n]}<button class="sw2" aria-label={n} title={n} aria-pressed={list.every(o => o.fill === c)} onclick={() => b.setFill(c)}><i style="background:{PALETTE[c]}"></i></button>{/each}{/snippet}
+  {#snippet bin()}<button class="ib" aria-label="Delete" title="Delete" onclick={() => { b.stopEdit(); b.remove() }}><Icon name="trash" /></button>{/snippet}
+  {#if linking}<form class="row" onsubmit={setLink}><!-- svelte-ignore a11y_autofocus --><input class="in" class:wrong autofocus placeholder="https://" aria-label="Web address" bind:value={url} oninput={() => (wrong = false)} onkeydown={e => { if (e.key === 'Escape') { e.stopPropagation(); linking = false } }} /><button class="btn">{url.trim() ? 'Link' : 'Remove'}</button>{#if wrong}<span class="err" role="alert" style="margin:0">Use a full http or https address</span>{/if}</form>
+  {:else if one && kind === 'connector'}
+    <button class="ib" aria-label="Arrow at the end" title="Arrow at the end" aria-pressed={(st.arrow ?? 'end') === 'end'} onclick={() => b.restyle({ arrow: 'end' })}><Icon name="arrow" /></button><button class="ib" aria-label="Arrows at both ends" title="Arrows at both ends" aria-pressed={st.arrow === 'both'} onclick={() => b.restyle({ arrow: 'both' })}><Icon name="arrows" /></button><button class="ib" aria-label="No arrow" title="No arrow" aria-pressed={st.arrow === 'none'} onclick={() => b.restyle({ arrow: 'none' })}><Icon name="plain" /></button><i class="v"></i>
+    <button class="ib" aria-label="Dashed line" title="Dashed line" aria-pressed={!!st.dash} onclick={() => b.restyle({ dash: !st.dash || undefined })}><Icon name="dash" /></button><button class="tx" onclick={() => b.restyle({ route: st.route === 'straight' ? 'elbow' : 'straight' })}>{st.route === 'straight' ? 'Straight' : 'Elbow'}</button><button class="tx" onclick={() => b.begin(one!.id)}>Label</button>{@render bin()}
+  {:else if one && kind === 'frame'}
+    <b class="b" style="padding:0 6px">Frame</b><button class="ib" aria-label={st.locked ? 'Unlock' : 'Lock'} title={st.locked ? 'Unlock' : 'Lock in place'} aria-pressed={!!st.locked} onclick={() => b.restyle({ locked: !st.locked || undefined })}><Icon name={st.locked ? 'lock' : 'unlock'} /></button><button class="ib" aria-label="Export this frame" title="Export this frame" onclick={() => router.set({ export: '1' })}><Icon name="download" /></button><span class="small dim" style="padding:0 6px">{plural(inside, 'note')} inside</span>{#if !st.locked}{@render bin()}{/if}
+  {:else if one}
+    {#if kind !== 'text'}{@render fills()}<i class="v"></i>{/if}
+    <button class="ib" aria-label="Bold" title="Bold (Ctrl B)" aria-pressed={labelOf(one).bold} onclick={() => b.restyle({ bold: !labelOf(one!).bold })}><Icon name="bold" /></button><button class="ib" aria-label={labelOf(one).align === 'left' ? 'Centre the text' : 'Align the text left'} title="Alignment" onclick={() => b.restyle({ align: labelOf(one!).align === 'left' ? 'center' : 'left' })}><Icon name={labelOf(one).align === 'left' ? 'left' : 'centre'} /></button>
+    {#if kind === 'text'}<Menu label="Text size" cls="tx">{#snippet trigger()}{st.size ?? 20}{/snippet}{#snippet children(close)}{#each [14, 20, 28, 40, 64] as n}<button role="menuitemradio" aria-checked={(st.size ?? 20) === n} onclick={() => { close(); b.restyle({ size: n }) }}>{n}</button>{/each}{/snippet}</Menu>{/if}
+    <button class="ib" aria-label="Link" title="Link" aria-pressed={!!st.link} onclick={() => { url = st.link ?? ''; linking = true }}><Icon name="link" /></button>{#if st.link}<a class="ib" href={st.link} target="_blank" rel="noopener noreferrer" aria-label="Open the link" title={st.link}><Icon name="out" /></a>{/if}
+    {#if st.lineage?.length}<button class="tx" onclick={() => { if (!b.reveal(st.lineage!, 4000)) toasts.show('The notes this came from were deleted') }}>Sources</button>{/if}
+    <button class="ib" aria-label="Comment" title="Comment" onclick={comment}><Icon name="comment" /></button><button class="ib" aria-label="Bring to front" title="Bring to front (])" onclick={() => b.stack(true)}><Icon name="front" /></button>{@render bin()}
+  {:else}
+    <b class="b" style="padding:0 6px;white-space:nowrap">{list.length} selected</b>{#each [['left', 'alignl', 'Align left'], ['middle', 'alignc', 'Align centres'], ['top', 'alignt', 'Align tops'], ['row', 'rows', 'Space out across'], ['column', 'cols', 'Space out down']] as const as [a, i, n]}<button class="ib" aria-label={n} title={n} onclick={() => b.align(a)}><Icon name={i} /></button>{/each}<button class="ib" aria-label="Group into a frame" title="Group into a frame (Ctrl G)" onclick={() => b.group()}><Icon name="group" /></button><i class="v"></i>{@render fills()}{@render bin()}
+    {#if notes.length >= 3}<button class="btn cl" disabled={offline} onclick={cluster}><Icon name="wand" size={15} />Cluster notes</button>{/if}{/if}
+</div>{/if}
+<style>.bar{position:absolute;left:0;top:0;display:flex;align-items:center;gap:1px;padding:4px;z-index:3;max-width:calc(100% - 16px);overflow-x:auto;scrollbar-width:none}.sw2{width:26px;height:30px;display:grid;place-items:center;border-radius:5px;flex:none}.sw2:hover{background:var(--paper)}.sw2 i{width:17px;height:17px;border-radius:50%;border:1px solid rgba(23,26,33,.18)}.sw2[aria-pressed=true] i{box-shadow:0 0 0 2px #fff,0 0 0 3.5px var(--cobalt)}.v{width:1px;height:18px;background:var(--line);margin:0 4px;flex:none}.bar :global(.tx){padding:6px 9px;border-radius:5px;font-size:13px;font-weight:500}.bar :global(.tx:hover){background:var(--paper)}.cl{margin-left:4px;color:var(--cobalt);background:var(--cobalt-soft);border-color:transparent}.in{width:230px;min-height:32px}@media (pointer:coarse){.sw2{width:36px;height:44px}}</style>
