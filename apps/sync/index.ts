@@ -2,7 +2,7 @@ import { Redis } from 'ioredis'
 import { Server, type Document } from '@hocuspocus/server'
 import { Redis as Relay } from '@hocuspocus/extension-redis'
 import * as Y from 'yjs'
-import { apply, applyRun, complete, difference, docFrom, flipRun, listObjects, objectsOf, removal, runsOf, setText, toJson, valid, type Ops } from '@mirro/board'
+import { apply, applyRun, complete, difference, docFrom, flipRun, listObjects, lookOf, objectsOf, removal, runsOf, setText, toJson, valid, type Ops } from '@mirro/board'
 import { LIMITS, can, newId, type BoardEvent, type Ticket } from '@mirro/contracts'
 import { TICKET_LIFE, beat, env, log, readTicket, sameText, unbeat } from '@mirro/contracts/server'
 
@@ -148,6 +148,7 @@ async function applyCall(id: string, m: any) {
     // A person may have moved or removed something while a job ran: `expect` drops those patches, and frames nobody needs any more.
     if (m.expect) for (const [k, e] of Object.entries<any>(m.expect)) { const cur = O.get(k); if (!cur || cur.get('x') !== e.x || cur.get('y') !== e.y) delete ops.patch![k] }
     if (m.run) applyRun(d, m.run, ops, o); else apply(d, by, ops, o)
+    if (m.look) d.transact(() => { for (const k of ['theme', 'grid', 'hand']) if (m.look[k] !== undefined) d.getMap('meta').set(k, m.look[k]) }, o)
     await flush(b)
     const objects: any = {}; if (!m.run) for (const k of [...Object.keys(ops.create!), ...Object.keys(ops.patch!)]) { const x = O.get(k); if (x) objects[k] = toJson(k, x) }
     return { objects, kept, version }
@@ -178,7 +179,7 @@ async function http(req: any, res: any) {
     if (stopping) return send(503, { code: 'sync_unavailable' })
     if (req.url === '/internal/stats') return send(200, stats())
     const [, id, what] = /^\/internal\/boards\/([\w-]+)\/(apply|objects|versions)$/.exec(req.url) ?? []
-    if (what === 'objects') return send(200, await withBoard(id, async d => ({ objects: listObjects(d) })))
+    if (what === 'objects') return send(200, await withBoard(id, async d => ({ objects: listObjects(d), look: lookOf(d) })))
     if (what === 'apply') return send(200, await applyCall(id, await body(req)))
     if (what === 'versions') { const m = await body(req); return send(200, await withBoard(id, async (d, b) => { await flush(b); return m.restore ? restore(d, b, m.restore, m.by, m.name ?? '') : saveVersion(b, m.kind, m.name ?? null, [m.by]).then(async v => { if (m.kind === 'created') await compact(b); return v }) })) }
     send(404, { code: 'not_found' })

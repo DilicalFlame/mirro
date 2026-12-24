@@ -206,3 +206,14 @@ describe('the facilitator, with fixed answers', () => {
     const n = (await call(s.viewer_token, 'GET', B + '/objects')).body.objects.length; const bad = await done(s.editor_token, (await call(s.editor_token, 'POST', B + '/ai/jobs', { kind: 'diagram', prompt: 'FAIL_PLEASE' })).body.id); expect(bad.status).toBe('failed'); expect((await call(s.viewer_token, 'GET', B + '/objects')).body.objects).toHaveLength(n)
   })
 })
+
+test('pictures belong to their board: checked by their bytes, copied with it, and closed to others', async () => {
+  const s = await evalSession(), other = await evalSession(), png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+  const send = async (token: string, data: Buffer, type = 'image/png') => { const r = await fetch(`${BASE}/api/boards/${s.board_id}/files`, { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': type }, body: data as any }); return { status: r.status, body: await r.json() } }
+  const a = await send(s.editor_token, png), b = await send(s.editor_token, png); expect(a.status).toBe(201); expect(b.body.id).toBe(a.body.id); expect(a.body.id).toMatch(/^f_[0-9a-f]{32}$/)
+  expect((await send(s.viewer_token, png)).status).toBe(403); expect((await send(s.editor_token, Buffer.from('<svg onload="alert(1)"/>'))).status).toBe(415); expect((await send(s.editor_token, Buffer.alloc(5 * 1024 * 1024 + 1))).status).toBe(413)
+  const get = (token: string, board: string) => fetch(`${BASE}/api/boards/${board}/files/${a.body.id}`, { headers: { authorization: 'Bearer ' + token } })
+  const r = await get(s.viewer_token, s.board_id); expect(r.headers.get('content-type')).toBe('image/png'); expect(r.headers.get('x-content-type-options')).toBe('nosniff'); expect(Buffer.from(await r.arrayBuffer()).equals(png)).toBe(true)
+  expect((await get(other.owner_token, s.board_id)).status).toBe(404)
+  const copy = await call(s.owner_token, 'POST', `/api/boards/${s.board_id}/duplicate`, {}); expect(copy.status).toBe(201); expect((await get(s.owner_token, copy.body.id)).status).toBe(200)
+})

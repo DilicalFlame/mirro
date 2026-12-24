@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { randomBytes } from 'node:crypto'
-import { difference, docFrom, listObjects, template, toSvg, type ObjectJson } from '@mirro/board'
-import { RANK, http, newId, type BoardObject, type Role } from '@mirro/contracts'
+import { difference, docFrom, listObjects, lookOf, template, toSvg, type ObjectJson } from '@mirro/board'
+import { LIMITS, RANK, http, newId, type BoardObject, type Look, type Role } from '@mirro/contracts'
 import { signTicket } from '@mirro/contracts/server'
 import { E, Oops, SITE, accessChanged, address, body, boardFor, cur, hash, idFor, letInto, limit, linkOn, missing, need, newSession, notify, page, paged, peopleOf, redis, signedIn, sql, sync, toBoard, tooLow, who, workspace, type Board, type C, type Env, type User } from './core.ts'
 import { colourFor, cookie, inviteOut } from './accounts.ts'
@@ -15,14 +15,14 @@ async function presence(): Promise<Record<string, any[]>> {
   try { const keys = (await sync.instances()).map(i => 'presence:' + i.id), all: Record<string, any[]> = {}; if (keys.length) for (const s of await redis.mget(keys)) for (const [b, l] of Object.entries<any[]>(JSON.parse(s ?? '{}'))) all[b] = [...new Map([...(all[b] ?? []), ...l].map(p => [p.id, p])).values()]; return all } catch { return {} }
 }
 /** A new board, its first edit and its first version. */
-export async function makeBoard(user: User, ws: { id: string; default_access: Role | null }, o: { id: string; title: string; access?: Role | null; objects?: Record<string, ObjectJson>; is_eval?: boolean }) {
+export async function makeBoard(user: User, ws: { id: string; default_access: Role | null }, o: { id: string; title: string; access?: Role | null; objects?: Record<string, ObjectJson>; look?: Look; is_eval?: boolean }) {
   const [made] = await sql.begin(async t => {
     const r = await t`insert into board (id, workspace_id, title, workspace_access, created_by, is_eval) values (${o.id}, ${ws.id}, ${o.title}, ${o.access === undefined ? ws.default_access : o.access}, ${user.id}, ${o.is_eval ?? false}) on conflict (id) do nothing returning id`
     if (r.length) await t`insert into board_member values (${o.id}, ${user.id}, 'owner')`
     return r
   })
   if (made) {
-    try { if (o.objects && Object.keys(o.objects).length) await sync.board(o.id, 'apply', 'POST', { by: user.id, create: o.objects }); if (!o.is_eval) await sync.board(o.id, 'versions', 'POST', { kind: 'created', by: user.id }) } catch (e) { await sql`delete from board where id = ${o.id}`; throw e }
+    try { if (o.objects && Object.keys(o.objects).length) await sync.board(o.id, 'apply', 'POST', { by: user.id, create: o.objects, look: o.look }); if (!o.is_eval) await sync.board(o.id, 'versions', 'POST', { kind: 'created', by: user.id }) } catch (e) { await sql`delete from board where id = ${o.id}`; throw e }
   }
   const b = await boardFor(user.id, o.id); if (!b) throw new Oops(409, 'conflict', 'This id is taken.')
   return b
@@ -81,20 +81,38 @@ export const boards = new Hono<Env>()
   })
   .post('/boards/:id/duplicate', async c => {
     const b = await need(c, c.req.param('id'), 'board.read'), m = await body(c, http.title), w = await workspace(c, b.workspace_id, 'editor')
-    const { objects } = await sync.board(b.id, 'objects')
-    return c.json(out(await makeBoard(c.get('user'), w, { id: idFor(c, 'b'), title: m.title ?? `${b.title} copy`.slice(0, 80), access: b.workspace_access, objects: Object.fromEntries(objects.map(({ id, by, at, created_by, ...o }: BoardObject) => [id, o])) })), 201)
+    const { objects, look } = await sync.board(b.id, 'objects')
+    const made = await makeBoard(c.get('user'), w, { id: idFor(c, 'b'), title: m.title ?? `${b.title} copy`.slice(0, 80), access: b.workspace_access, look, objects: Object.fromEntries(objects.map(({ id, by, at, created_by, ...o }: BoardObject) => [id, o])) })
+    await sql`insert into board_file (board_id, id, type, bytes, created_by) select ${made.id}, id, type, bytes, created_by from board_file where board_id = ${b.id} on conflict do nothing`
+    return c.json(out(made), 201)
   })
   .put('/boards/:id/star', async c => {
     const b = await need(c, c.req.param('id'), 'board.read'), { starred } = await body(c, http.star), u = c.get('user').id
     starred ? await sql`insert into board_star values (${b.id}, ${u}) on conflict do nothing` : await sql`delete from board_star where board_id = ${b.id} and user_id = ${u}`
     return c.body(null, 204)
   })
+  /* ---------- pictures ---------- */
+  .post('/boards/:id/files', async c => {
+    const b = await need(c, c.req.param('id'), 'object.write'), bytes = Buffer.from(await c.req.arrayBuffer()); if (bytes.length > LIMITS.file) throw new Oops(413, 'too_large', 'A picture can be up to 5 MB.')
+    // what it is follows from its first bytes, never from what the sender says; SVG can carry scripts, so it is not taken
+    const type = bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ? 'image/png' : bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff ? 'image/jpeg' : bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp' : /^GIF8[79]a/.test(bytes.toString('latin1', 0, 6)) ? 'image/gif' : null
+    if (!type) throw new Oops(415, 'invalid', 'Use a PNG, JPEG, WebP or GIF picture.')
+    const id = 'f_' + hash(bytes as any).toString('hex').slice(0, 32), [{ n }] = await sql`select count(*)::int as n from board_file where board_id = ${b.id} and id <> ${id}`
+    if (n >= LIMITS.files) throw new Oops(413, 'too_large', `A board holds up to ${LIMITS.files} pictures.`) // ponytail: pictures taken off a board still count, because history and undo may need them
+    await sql`insert into board_file (board_id, id, type, bytes, created_by) values (${b.id}, ${id}, ${type}, ${bytes}, ${c.get('user').id}) on conflict do nothing`
+    return c.json({ id }, 201)
+  })
+  .get('/boards/:id/files/:file', async c => {
+    const b = await need(c, c.req.param('id'), 'board.read', true), [x] = await sql`select type, bytes from board_file where board_id = ${b.id} and id = ${c.req.param('file')}`
+    if (!x) throw missing()
+    return c.body(x.bytes, 200, { 'content-type': x.type, 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'" })
+  })
   .get('/boards/:id/thumb.svg', async c => {
     const b = await need(c, c.req.param('id'), 'board.read', true), [s] = await sql`select upto_seq, bytes from board_snapshot where board_id = ${b.id} order by upto_seq desc limit 1`
     if (!s) throw missing()
-    const d = docFrom(s.bytes), list = listObjects(d); d.destroy()
+    const d = docFrom(s.bytes), list = listObjects(d), look = lookOf(d); d.destroy()
     // ponytail: 600 objects are plenty at this size; more would only make the file heavy
-    return c.body(toSvg(list.slice(0, 600), { all: list, background: false }), 200, { 'content-type': 'image/svg+xml', 'cache-control': c.req.query('v') === s.upto_seq ? 'private, max-age=31536000, immutable' : 'private, no-cache', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" })
+    return c.body(toSvg(list.slice(0, 600), { all: list, background: look.theme !== 'paper', look, dark: c.req.query('dark') === '1' }), 200, { 'content-type': 'image/svg+xml', 'cache-control': c.req.query('v') === s.upto_seq ? 'private, max-age=31536000, immutable' : 'private, no-cache', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" })
   })
   .post('/boards/:id/ticket', async c => {
     const b = await need(c, c.req.param('id'), 'board.read'), u = c.get('user')
