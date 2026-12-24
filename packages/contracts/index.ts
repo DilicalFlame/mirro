@@ -80,7 +80,7 @@ export type Style = { /** a rectangle drawn as something else */ shape?: Shape; 
 export type Line = { z: string; s: number }
 export type BoardObject = {
   id: string; type: ObjectType; x: number; y: number; w: number; h: number; text: string; fill: string; z: string
-  frame?: string; from?: End; to?: End; style?: Style; /** a drawing: x, y, x, y … in ten-thousandths of its box; a recording: how loud it is from start to end */ pts?: number[]; /** a picture or a recording: the id of its file */ src?: string; /** degrees clockwise, about its middle; lines and frames stay upright */ turn?: number; by: string; at: string; created_by: string
+  frame?: string; from?: End; to?: End; style?: Style; /** a drawing: x, y, x, y … in ten-thousandths of its box; a recording: how loud it is from start to end */ pts?: number[]; /** a picture, a recording, or the preview of a web page: the id of its file */ src?: string; /** degrees clockwise, about its middle; lines and frames stay upright */ turn?: number; by: string; at: string; created_by: string
   /** a table: rows, columns and cells, each on its own (see packages/board/table.ts) */ [line: `r:${string}` | `c:${string}`]: Line; [cell: `t:${string}`]: string
 }
 export type Person = { id: string; name: string; colour: string; role: Role }
@@ -132,6 +132,7 @@ export const http = {
   // unknown fields are dropped, sizes default by type: a create never fails on a harmless difference
   object: z.object({ id: z.string().regex(/^[\w-]{1,64}$/).optional(), type: z.enum(OBJECT_TYPES), x: num, y: num, w: num.optional(), h: num.optional(), text: z.string().max(LIMITS.text).optional(), fill: z.enum(FILLS).optional(), frame: z.string().max(64).nullable().optional(), from: end.optional(), to: end.optional(), style: style.optional(), pts: pts.optional(), src: src.optional(), turn: turn.optional(), /** a table, as rows of text */ cells: z.array(z.array(z.string().max(LIMITS.cell)).min(1).max(LIMITS.cols)).min(1).max(LIMITS.rows).optional() }),
   objectPatch: z.object({ x: num, y: num, w: num, h: num, text: z.string().max(LIMITS.text), fill: z.enum(FILLS), z: z.string().regex(/^[0-9A-Za-z]{1,200}$/), frame: z.string().max(64).nullable(), from: end, to: end, style, turn }).partial(),
+  preview: z.object({ url: z.string().max(2000) }),
   link: z.object({ role: given, expires_at: z.iso.datetime().nullable().optional() }),
   join: z.object({ name: name.optional() }),
   named: z.object({ name }),

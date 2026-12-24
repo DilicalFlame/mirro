@@ -1,8 +1,9 @@
 import { lookup } from 'node:dns'
 import { get } from 'node:https'
+import { gunzipSync } from 'node:zlib'
 import { BlockList, isIP, type LookupFunction } from 'node:net'
 
-/* Asks a site whether it lets itself be shown inside another page. Only the headers are read.
+/* Asks a site whether it lets itself be shown inside another page, and what its page is called and looks like.
    The address comes from a person, so it must never lead into our own network: each address is checked at the moment of connecting, on every redirect too. */
 const inner = new BlockList()
 for (const [net, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.88.99.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 3]] as const) inner.addSubnet(net, bits, 'ipv4')
@@ -24,20 +25,53 @@ export function mayFrame(h: Headers, own: string): boolean {
   }))
   return !all('x-frame-options').split(',').some(v => /^(deny|sameorigin)$/.test(v.trim()))
 }
-const head = (u: URL) => new Promise<{ status: number; headers: Headers }>((done, no) => {
-  const r = get(u, { lookup: guarded, agent: false, signal: AbortSignal.timeout(4000), headers: { 'user-agent': 'Mozilla/5.0 (compatible; frame-check)', accept: 'text/html,*/*;q=0.8' } }, a => { done({ status: a.statusCode ?? 0, headers: a.headers }); a.destroy() }); r.on('error', no)
+type Answer = { status: number; headers: Headers; body: Buffer }
+/** One request, and up to `max` bytes of what it brings. */
+const ask = (u: URL, max = 0) => new Promise<Answer>((done, no) => {
+  const r = get(u, { lookup: guarded, agent: false, signal: AbortSignal.timeout(max ? 8000 : 4000), headers: { 'user-agent': 'Mozilla/5.0 (compatible; frame-check)', accept: 'text/html,*/*;q=0.8', 'accept-encoding': 'identity' } }, a => {
+    const l: Buffer[] = []; let n = 0; const end = () => { done({ status: a.statusCode ?? 0, headers: a.headers, body: Buffer.concat(l).subarray(0, max) }); a.destroy() }
+    if (!max) return end(); a.on('data', (d: Buffer) => { l.push(d); if ((n += d.length) >= max) end() }); a.on('end', end); a.on('error', no)
+  }); r.on('error', no)
 })
+/** Whether we ask this address at all: the public internet, and only its usual door. */
+const outside = (u: URL) => { const ip = u.hostname.replace(/^\[|\]$/g, ''); return u.protocol === 'https:' && !u.port && !u.username && (!isIP(ip) || isPublic(ip)) }
 /** False only when the site clearly refuses. A site that does not answer us may still answer the person. */
 export async function framed(link: string, own: string): Promise<boolean> {
   try {
     let u = new URL(link)
     for (let i = 0; i < 6; i++) {
       if (u.protocol !== 'https:') return i === 0 || u.protocol !== 'http:' // a secure page cannot show a plain one
-      const ip = u.hostname.replace(/^\[|\]$/g, ''); if (u.port || u.username || (isIP(ip) && !isPublic(ip))) return true
-      const { status, headers } = await head(u), to = [headers.location].flat()[0]
+      if (!outside(u)) return true
+      const { status, headers } = await ask(u), to = [headers.location].flat()[0]
       if (status >= 300 && status < 400 && to) { u = new URL(to, u); continue }
       return status >= 400 || mayFrame(headers, own)
     }
   } catch { /* as if it had not answered */ }
   return true
+}
+
+/* ---------- what a page looks like from outside ---------- */
+async function load(u: URL, max: number): Promise<Answer & { at: URL }> {
+  for (let i = 0; i < 6; i++) { if (!outside(u)) break; const a = await ask(u, max), to = [a.headers.location].flat()[0]; if (a.status >= 300 && a.status < 400 && to) { u = new URL(to, u); continue } if (a.status >= 400) break; return { ...a, at: u } }
+  throw new Error('nothing to see')
+}
+const plain = (s: string) => s.replace(/&(?:#(\d{1,7})|#x([\da-f]{1,6})|(amp|lt|gt|quot|apos|nbsp));/gi, (_, d, x, n) => { const c = d ? +d : parseInt(x, 16); return n ? ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' } as Record<string, string>)[n.toLowerCase()] : c > 0 && c < 0x110000 ? String.fromCodePoint(c) : '' }).replace(/\s+/g, ' ').trim()
+/** The name a page gives itself, and the addresses of pictures that stand for it, best first. The lengths are bounded, so no page can keep us busy. */
+export function about(html: string, at: string): { title: string; pictures: string[] } {
+  const said = new Map<string, string>(), urls: string[] = []
+  for (const [tag] of html.matchAll(/<(?:meta|link)\s[^>]{0,1500}>/gi)) {
+    const a = Object.fromEntries([...tag.matchAll(/([\w:-]{1,40})\s{0,9}=\s{0,9}(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g)].map(m => [m[1].toLowerCase(), m[2] ?? m[3] ?? m[4] ?? ''])), k = (a.property ?? a.name ?? a.itemprop ?? a.rel ?? '').toLowerCase(), v = a.content ?? a.href; if (v && !said.has(k)) said.set(k, plain(v))
+  }
+  for (const k of ['og:image:secure_url', 'og:image', 'twitter:image', 'twitter:image:src', 'image', 'apple-touch-icon']) try { const u = said.get(k); if (u) urls.push(new URL(u, at).href.replace(/^http:/, 'https:')) } catch { /* no address */ }
+  return { title: (said.get('og:title') || plain(/<title\b[^>]{0,500}>([^<]{0,2000})/i.exec(html)?.[1] ?? '')).slice(0, 120), pictures: [...new Set(urls)].slice(0, 3) }
+}
+/** Name and picture of a page, as far as it gives any. `fits` says whether the bytes are a picture we keep. */
+export async function preview(link: string, max: number, fits: (b: Buffer) => boolean): Promise<{ title: string; picture: Buffer | null }> {
+  try {
+    const p = await load(new URL(link), 600_000), type = String(p.headers['content-type'] ?? ''); if (!/html/i.test(type)) return { title: '', picture: null }
+    const body = p.headers['content-encoding'] === 'gzip' ? gunzipSync(p.body, { maxOutputLength: 3_000_000 }) : p.body, set = /charset=["']?([\w-]{1,20})/i.exec(type + body.toString('latin1', 0, 2000))?.[1] ?? 'utf-8'; let html: string; try { html = new TextDecoder(set).decode(body) } catch { html = body.toString() }
+    const { title, pictures } = about(html, p.at.href)
+    for (const u of pictures) { const got = await load(new URL(u), max + 1).catch(() => null); if (got && got.body.length <= max && fits(got.body)) return { title, picture: got.body } }
+    return { title, picture: null }
+  } catch { return { title: '', picture: null } }
 }

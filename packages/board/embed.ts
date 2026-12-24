@@ -25,6 +25,8 @@ export function siteOf(link: string, own = ''): Site {
   if (host === 'drive.google.com' && part[0] === 'file' && part[2]) return { name: 'Google Drive', src: `https://drive.google.com/file/d/${part[2]}/preview`, w: 560, h: 420 }
   if (host === 'open.spotify.com') { const at = part.findIndex(x => /^(track|album|playlist|episode|show|artist)$/.test(x)); if (at >= 0 && part[at + 1]) return { name: 'Spotify', src: `https://open.spotify.com/embed/${part[at]}/${part[at + 1]}`, w: 400, h: (part[at] === 'track' || part[at] === 'episode' ? 152 : 352) + STRIP + RIM } }
   if (host === 'codepen.io' && part[1] === 'pen' && part[2]) return { name: 'CodePen', src: `https://codepen.io/${part[0]}/embed/${part[2]}?default-tab=result`, w: 560, h: 400 }
+  // the search page refuses to be shown elsewhere, except at this address of its own. Google does not write about it, so the site is still asked
+  if (/^google\.(com|[a-z]{2}|com?\.[a-z]{2})$/.test(host) && /^\/(webhp|search)?$/.test(p) && u.protocol === 'https:') { const e = new URL(u); if (p === '/') e.pathname = '/webhp'; e.searchParams.set('igu', '1'); return { name: 'Google', src: e.href, w: 640, h: 480, ask: true } }
   // this application inside itself could reach out of its frame, and a plain http page does not load in a secure one
   return { name: host, src: u.protocol === 'https:' && u.origin !== own ? u.href : null, w: 560, h: 400, ask: true }
 }

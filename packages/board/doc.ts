@@ -40,7 +40,7 @@ export function valid(o: any): o is BoardObject {
   if (![o.x, o.y, o.w, o.h].every(n => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= LIMITS.coord)) return false
   if (o.type !== 'connector' && (o.w < 8 || o.h < 8)) return false
   if ((o.type === 'draw' || (o.type === 'audio' && o.pts != null)) && !(Array.isArray(o.pts) && o.pts.length >= 4 && o.pts.length <= LIMITS.points && o.pts.length % 2 === 0 && o.pts.every((n: any) => Number.isInteger(n) && n >= 0 && n <= 10_000))) return false
-  if ((o.type === 'image' || o.type === 'audio') && !/^f_[0-9a-f]{32}$/.test(o.src)) return false
+  if ((o.type === 'image' || o.type === 'audio' || (o.type === 'embed' && o.src != null)) && !/^f_[0-9a-f]{32}$/.test(o.src)) return false
   if (o.type === 'table' && !soundTable(o)) return false
   // an address that is no web address could run as a script when somebody opens it
   if (o.style?.link == null ? o.type === 'embed' : typeof o.style.link !== 'string' || !/^https?:\/\//i.test(o.style.link)) return false

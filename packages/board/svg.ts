@@ -105,7 +105,8 @@ export function toSvg(list: BoardObject[], opt: { box?: Box; background?: boolea
       if (opt.text !== false) out.push(`<text x="${f(o.x + o.w - 12)}" y="${f(o.y + o.h / 2 - up + 4)}" font-size="12" text-anchor="end" fill="${P.slate}">${time}</text>${o.text ? `<text x="${f(from)}" y="${f(o.y + o.h - 9)}" font-size="12" fill="${P.slate}">${esc(shorten(o.text, room + 40, 12, measure))}</text>` : ''}`)
     } else if (o.type === 'embed') {
       const { title, from } = cardOf(o), room = o.w - 28, h = o.h - STRIP - RIM; out.push(`<rect ${r} rx="8" fill="${P.white}" stroke="${P.edge}" stroke-width="1.5"/>`); if (h > 0) out.push(`<rect x="${f(o.x + RIM)}" y="${f(o.y + STRIP)}" width="${f(o.w - 2 * RIM)}" height="${f(h)}" rx="4" fill="${P.mist}"/>`)
-      if (opt.text !== false) out.push(`<text x="${f(o.x + 14)}" y="${f(o.y + 22)}" font-size="13" font-weight="600">${esc(shorten(title, room, 13, measure, true))}</text>${h > 30 ? `<text x="${f(o.x + o.w / 2)}" y="${f(o.y + STRIP + h / 2 + 4)}" font-size="12" text-anchor="middle" fill="${P.slate}">${esc(shorten(from, room, 12, measure))}</text>` : ''}`)
+      const seen = h > 0 && o.src ? opt.image?.(o.src) : undefined; if (seen) out.push(`<image x="${f(o.x + RIM)}" y="${f(o.y + STRIP)}" width="${f(o.w - 2 * RIM)}" height="${f(h)}" href="${esc(seen)}"/>`)
+      if (opt.text !== false) out.push(`<text x="${f(o.x + 14)}" y="${f(o.y + 22)}" font-size="13" font-weight="600">${esc(shorten(title, room, 13, measure, true))}</text>${h > 30 && !seen ? `<text x="${f(o.x + o.w / 2)}" y="${f(o.y + STRIP + h / 2 + 4)}" font-size="12" text-anchor="middle" fill="${P.slate}">${esc(shorten(from, room, 12, measure))}</text>` : ''}`)
     }
     else {
       const pts = connectorPoints(o, get), n = pts.length, tone = P[strokeOf(o, 'slate')], head = (p: Pt, q: Pt) => `<path d="M${arrowHead(p, q, 7 + 2 * lw).map(p => p.map(f).join(' ')).join('L')}Z" fill="${tone}"/>`

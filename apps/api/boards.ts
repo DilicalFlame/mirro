@@ -4,6 +4,8 @@ import { difference, docFrom, listObjects, lookOf, template, toSvg, type ObjectJ
 import { LIMITS, RANK, http, newId, type BoardObject, type Look, type Role } from '@mirro/contracts'
 import { signTicket } from '@mirro/contracts/server'
 import { E, Oops, SITE, accessChanged, address, body, boardFor, cur, hash, idFor, letInto, limit, linkOn, missing, need, newSession, notify, page, paged, peopleOf, redis, signedIn, sql, sync, toBoard, tooLow, who, workspace, type Board, type C, type Env, type User } from './core.ts'
+import { address as webAddress } from '@mirro/board'
+import { preview } from './frame.ts'
 import { colourFor, cookie, inviteOut } from './accounts.ts'
 
 const PAGE = 48
@@ -13,6 +15,14 @@ const out = (b: Board) => ({ id: b.id, title: b.title, role: b.role, workspace: 
 const thumb = (id: string, seq: string | null) => (seq ? `/api/boards/${id}/thumb.svg?v=${seq}` : null)
 async function presence(): Promise<Record<string, any[]>> {
   try { const keys = (await sync.instances()).map(i => 'presence:' + i.id), all: Record<string, any[]> = {}; if (keys.length) for (const s of await redis.mget(keys)) for (const [b, l] of Object.entries<any[]>(JSON.parse(s ?? '{}'))) all[b] = [...new Map([...(all[b] ?? []), ...l].map(p => [p.id, p])).values()]; return all } catch { return {} }
+}
+/** What a file is follows from its first bytes, never from what the sender says; SVG can carry scripts, so it is not taken. */
+const kindOf = (bytes: Buffer) => bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ? 'image/png' : bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff ? 'image/jpeg' : bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp' : /^GIF8[79]a/.test(bytes.toString('latin1', 0, 6)) ? 'image/gif' : bytes.readUInt32BE(0) === 0x1a45dfa3 ? 'audio/webm' : bytes.toString('latin1', 0, 4) === 'OggS' ? 'audio/ogg' : bytes.toString('latin1', 4, 8) === 'ftyp' ? 'audio/mp4' : null
+async function keep(board: string, user: string, bytes: Buffer) {
+  const id = 'f_' + hash(bytes as any).toString('hex').slice(0, 32), [{ n }] = await sql`select count(*)::int as n from board_file where board_id = ${board} and id <> ${id}`
+  if (n >= LIMITS.files) throw new Oops(413, 'too_large', `A board holds up to ${LIMITS.files} pictures and recordings.`) // ponytail: pictures taken off a board still count, because history and undo may need them
+  await sql`insert into board_file (board_id, id, type, bytes, created_by) values (${board}, ${id}, ${kindOf(bytes)}, ${bytes}, ${user}) on conflict do nothing`
+  return id
 }
 /** A new board, its first edit and its first version. */
 export async function makeBoard(user: User, ws: { id: string; default_access: Role | null }, o: { id: string; title: string; access?: Role | null; objects?: Record<string, ObjectJson>; look?: Look; is_eval?: boolean }) {
@@ -94,13 +104,14 @@ export const boards = new Hono<Env>()
   /* ---------- pictures and recordings ---------- */
   .post('/boards/:id/files', async c => {
     const b = await need(c, c.req.param('id'), 'object.write'), bytes = Buffer.from(await c.req.arrayBuffer()); if (bytes.length > LIMITS.file || bytes.length < 12) throw new Oops(413, 'too_large', 'A file can be up to 5 MB.')
-    // what it is follows from its first bytes, never from what the sender says; SVG can carry scripts, so it is not taken
-    const type = bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ? 'image/png' : bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff ? 'image/jpeg' : bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp' : /^GIF8[79]a/.test(bytes.toString('latin1', 0, 6)) ? 'image/gif' : bytes.readUInt32BE(0) === 0x1a45dfa3 ? 'audio/webm' : bytes.toString('latin1', 0, 4) === 'OggS' ? 'audio/ogg' : bytes.toString('latin1', 4, 8) === 'ftyp' ? 'audio/mp4' : null
-    if (!type) throw new Oops(415, 'invalid', 'Use a PNG, JPEG, WebP or GIF picture.')
-    const id = 'f_' + hash(bytes as any).toString('hex').slice(0, 32), [{ n }] = await sql`select count(*)::int as n from board_file where board_id = ${b.id} and id <> ${id}`
-    if (n >= LIMITS.files) throw new Oops(413, 'too_large', `A board holds up to ${LIMITS.files} pictures and recordings.`) // ponytail: pictures taken off a board still count, because history and undo may need them
-    await sql`insert into board_file (board_id, id, type, bytes, created_by) values (${b.id}, ${id}, ${type}, ${bytes}, ${c.get('user').id}) on conflict do nothing`
-    return c.json({ id }, 201)
+    if (!kindOf(bytes)) throw new Oops(415, 'invalid', 'Use a PNG, JPEG, WebP or GIF picture.')
+    return c.json({ id: await keep(b.id, c.get('user').id, bytes) }, 201)
+  })
+  /** What a web page is called and looks like, asked by us, so nobody's browser meets that site before they open it. */
+  .post('/boards/:id/preview', async c => {
+    const b = await need(c, c.req.param('id'), 'object.write'), link = webAddress((await body(c, http.preview)).url); if (!link) throw new Oops(400, 'invalid', 'This is not a web address.')
+    await limit('preview:' + c.get('user').id, 30, 60); const { title, picture } = await preview(link, LIMITS.file, x => x.length >= 12 && !!kindOf(x)?.startsWith('image/'))
+    return c.json({ title, ...(picture ? { src: await keep(b.id, c.get('user').id, picture) } : {}) })
   })
   .get('/boards/:id/files/:file', async c => {
     const b = await need(c, c.req.param('id'), 'board.read', true), [x] = await sql`select type, bytes from board_file where board_id = ${b.id} and id = ${c.req.param('file')}`
