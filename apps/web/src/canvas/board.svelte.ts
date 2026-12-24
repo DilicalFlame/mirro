@@ -81,7 +81,7 @@ export class Board {
 
   attach(el: HTMLElement, base: HTMLCanvasElement, live: HTMLCanvasElement) {
     this.#el = el; const st = (this.stage = new Stage(base, live)); st.drawLive = c => this.#live(c); this.#pics = new Pics(this.s.id, () => st.redraw()); st.picture = this.#pics.get
-    st.onCamera = () => { this.view = { ...st.cam, w: st.w, h: st.h }; clearTimeout(this.#cam); this.#cam = setTimeout(() => localStorage.setItem('mirro:cam:' + localKey(this.me, this.s.id), JSON.stringify(st.cam)), 400); this.#shareView(); if (this.#at) this.#shareCursor((this.#at = st.toWorld(...this.#atScreen))) }
+    st.onCamera = () => { this.view = { ...st.cam, w: st.w, h: st.h }; clearTimeout(this.#cam); this.#cam = setTimeout(() => this.#homed && localStorage.setItem('mirro:cam:' + localKey(this.me, this.s.id), JSON.stringify(st.cam)), 400); this.#shareView(); if (this.#at) this.#shareCursor((this.#at = st.toWorld(...this.#atScreen))) }
     const on = (t: EventTarget, n: string, f: (e: any) => void, o?: AddEventListenerOptions) => { t.addEventListener(n, f, o); this.#offs.push(() => t.removeEventListener(n, f, o)) }
     const ro = new ResizeObserver(() => { const r = el.getBoundingClientRect(), before = st.w; st.resize(r.width, r.height); if (!before) this.#home(); else if (this.slide !== null) this.frameSlide() }); ro.observe(el); this.#offs.push(() => ro.disconnect())
     this.#offs.push(wheel(el, () => st, () => { this.follow = null; this.#move = null }))

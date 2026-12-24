@@ -100,6 +100,13 @@ test('Export: PNG, SVG and PDF are made on the device', async ({ browser }) => {
   }
 })
 
+test('Slow connection: a first visit still opens on what is there, not on an empty corner', async ({ browser }) => {
+  const s = await session(); await add(s, { type: 'sticky', x: 6000, y: 4000, text: 'Far out' }); const p = await (await browser.newContext()).newPage()
+  await p.route('**/ticket', async r => { await new Promise(f => setTimeout(f, 1200)); await r.continue() }); await p.route(`**/api/boards/${s.board_id}`, async r => { await new Promise(f => setTimeout(f, 1500)); await r.continue() })
+  await p.goto(`/b/${s.board_id}?token=${s.owner_token}`); await ready(p); await p.waitForTimeout(700)
+  const cam = await p.evaluate(() => JSON.parse(localStorage.getItem(Object.keys(localStorage).find(k => k.startsWith('mirro:cam:'))!)!)); expect(cam.x).toBeGreaterThan(5000); expect(cam.x).toBeLessThan(6080); expect(cam.y).toBeGreaterThan(3000)
+})
+
 test('Live cursors: they move with a person, stay when the pointer leaves, and lead to people outside the view', async ({ browser }) => {
   const s = await session(), [a, b] = await Promise.all([open(browser, s, 'owner'), open(browser, s, 'editor')])
   // how solid the cursor's middle is on the other screen; both start with the same view
