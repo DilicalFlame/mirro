@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
+import { gridOf, wordsOf } from '@mirro/board'
 import { add, at, base, drag, list, objects, open, ready, rest, session, soon } from './browser.ts'
 import { join } from './kit.ts'
 
@@ -166,6 +167,40 @@ test('Turning: the handle catches at right angles, a turned note resizes from it
   await a.keyboard.press('.'); await soon(async () => (await now()).turn).toBe(135); await a.keyboard.press('Enter'); await a.keyboard.type(' again'); await expect(a.locator('.cv textarea')).toHaveCSS('rotate', '135deg'); await a.keyboard.press('Escape'); await expect(list(b).getByText(/^Sticky note, Turn me again/)).toBeAttached()
   await a.keyboard.press('Control+z'); await a.keyboard.press('Control+z'); await a.keyboard.press('Control+z'); await a.keyboard.press('Control+z'); await a.keyboard.press('Control+z'); await soon(async () => { const o = await now(); return { ...o, turn: o.turn ?? 0 } }).toMatchObject({ x: 0, y: 0, w: 160, h: 160, text: 'Turn me', turn: 0 })
   await a.keyboard.press('Control+a'); await a.keyboard.press('.'); await soon(async () => (await objects(s)).filter(o => o.turn === 15).length).toBe(2); expect((await objects(s)).find(o => o.type === 'connector')).toMatchObject({ from: { id: n.id }, to: { id: t.id } })
+})
+
+test('Tables: written with the keyboard, filled by two people at once, sized and changed, and pasted from a spreadsheet', async ({ browser }) => {
+  const s = await session(), a = await open(browser, s, 'owner'), b = await open(browser, s, 'editor'), all = async () => (await objects(s)).filter(o => o.type === 'table'), one = async () => (await all())[0], words = async () => wordsOf(await one()), cell = (p: Page) => p.getByRole('textbox', { name: 'Cell' })
+  const spot = async (p: Page, i: number, j: number) => { const o = await one(), g = gridOf(o); return at(p, { x: g.xs[i], y: g.ys[j], w: g.xs[i + 1] - g.xs[i], h: g.ys[j + 1] - g.ys[j] }) }
+  await a.keyboard.press('Shift+T'); await a.getByRole('button', { name: '2 by 2' }).click(); await expect(cell(a)).toBeFocused()
+  for (const t of ['Task', 'Who', 'Cache', 'Ana']) { await a.keyboard.type(t); await a.keyboard.press('Tab') } await a.keyboard.type('Deploy'); await soon(words).toBe('Task\tWho\nCache\tAna\nDeploy\t') // past the end, Tab made a row
+  // a second person writes in another cell while the first one still types
+  const q = await spot(b, 1, 2); await b.mouse.click(q.x, q.y); await b.mouse.click(q.x, q.y); await expect(cell(b)).toBeFocused(); await Promise.all([a.keyboard.type(' on Friday'), b.keyboard.type('Ben')]); await soon(words).toBe('Task\tWho\nCache\tAna\nDeploy on Friday\tBen')
+  await b.keyboard.press('Escape'); await b.keyboard.press('Control+z'); await soon(words).toBe('Task\tWho\nCache\tAna\nDeploy on Friday\t'); await b.keyboard.press('Control+Shift+Z') // only my own cell
+  // up, over an edge, down; and Shift Enter stays inside
+  await a.keyboard.press('ArrowUp'); await expect(cell(a)).toHaveValue('Cache'); await a.keyboard.press('ArrowRight'); await expect(cell(a)).toHaveValue('Ana'); await a.keyboard.press('Shift+Enter'); await a.keyboard.type('and Tariq'); await a.keyboard.press('Enter'); await expect(cell(a)).toHaveValue('Ben'); await a.keyboard.press('Escape')
+  await soon(words).toBe('Task\tWho\nCache\t"Ana\nand Tariq"\nDeploy on Friday\tBen'); expect((await one()).h).toBeGreaterThan(120) // the row grew
+  // the line between the columns, the plus after the last one, and the menu
+  const was = await one(), g = gridOf(was), line = await at(a, { x: g.xs[1], y: g.ys[0] + 20 }); await drag(a, line, 90, 0); await soon(async () => Math.round((await one()).w)).toBe(was.w + 90); expect(gridOf(await one()).xs[1] - g.xs[1]).toBeCloseTo(90, 0)
+  const o = await one(), plus = await at(a, { x: o.x + o.w, y: o.y + o.h / 2 }); await a.mouse.click(plus.x + 20, plus.y); await soon(async () => gridOf(await one()).cols.length).toBe(3)
+  await a.getByRole('button', { name: 'Column', exact: true }).click(); await a.getByRole('menuitem', { name: 'Move left' }).click(); await soon(words).toBe('Task\t\tWho\nCache\t\t"Ana\nand Tariq"\nDeploy on Friday\t\tBen')
+  await a.getByRole('button', { name: 'Column', exact: true }).click(); await a.getByRole('menuitem', { name: 'Delete this column' }).click(); await a.getByRole('button', { name: 'Row' , exact: true }).click(); await a.getByRole('menuitem', { name: 'Delete this row' }).click(); await soon(async () => [gridOf(await one()).rows.length, gridOf(await one()).cols.length]).toEqual([2, 2]); for (let i = 0; i < 2; i++) await a.keyboard.press('Control+z'); await soon(async () => [gridOf(await one()).rows.length, gridOf(await one()).cols.length]).toEqual([3, 3])
+  // cells copied in a spreadsheet: a table of their own, or into the open one, which grows
+  const paste = (p: Page, text: string) => p.evaluate(t => { const d = new DataTransfer(); d.setData('text/plain', t); (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })) }, text)
+  await a.keyboard.press('Escape'); await paste(a, 'Month\tCost\nMay\t12\nJune\t9'); await soon(async () => (await all()).map(wordsOf)).toContain('Month\tCost\nMay\t12\nJune\t9'); await a.keyboard.press('Enter'); await paste(a, 'A\tB\tC\n1\t2\t3'); await soon(async () => (await all()).map(wordsOf)).toContain('A\tB\tC\n1\t2\t3\nJune\t9\t')
+  await paste(a, 'https://nothing.test'); await expect(b.getByRole('button', { name: /^Table, 3 rows, 3 columns: A B C/ })).toHaveCount(1)
+})
+
+test('Web pages: a pasted link becomes a card, nothing is loaded before somebody opens it, and the board keeps its pointer', async ({ browser }) => {
+  const s = await session(), a = await open(browser, s, 'owner'), v = await open(browser, s, 'viewer'), asked: string[] = []
+  for (const p of [a, v]) await p.route(/youtube-nocookie|example\.com/, r => { asked.push(p === a ? 'owner' : 'viewer'); return r.fulfill({ contentType: 'text/html', body: '<button onclick="this.textContent=`pressed`;try{parent.document.title=`taken`}catch{}">Page</button>' }) })
+  await a.keyboard.press('w'); const field = a.getByLabel('Address of the page'); await expect(field).toBeFocused(); await field.fill('javascript:alert(1)'); await a.keyboard.press('Enter'); await expect(a.getByRole('alert')).toBeVisible(); await field.fill('youtube.com/watch?v=dQw4w9WgXcQ'); await a.keyboard.press('Enter')
+  const o = async () => (await objects(s))[0]; await soon(async () => (await o())?.style?.link).toBe('https://youtube.com/watch?v=dQw4w9WgXcQ'); const mine = a.locator('iframe'); await expect(mine).toHaveAttribute('src', 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ')
+  await v.keyboard.press('Shift+1'); const start = v.getByRole('button', { name: 'Open YouTube here' }); await expect(start).toBeVisible(); await v.waitForTimeout(500); expect(asked).not.toContain('viewer'); await start.click(); await v.frameLocator('iframe').getByRole('button').click(); await expect(v.frameLocator('iframe').getByRole('button')).toHaveText('pressed'); expect(await v.title()).not.toBe('taken')
+  // the page takes the pointer only while it is in use: otherwise a press moves the card
+  await a.keyboard.press('Escape'); const was = await o(), at0 = await at(a, was); await expect(mine).toHaveCSS('pointer-events', 'none'); await drag(a, at0, 120, 40); await soon(async () => (await o()).x).not.toBe(was.x); await a.waitForTimeout(300)
+  const now = await at(a, await o()); await a.mouse.click(now.x, now.y); await expect(mine).toHaveCSS('pointer-events', 'auto'); await a.mouse.click(300, 700); await expect(mine).toHaveCSS('pointer-events', 'none')
+  await a.mouse.click(now.x, now.y); await a.getByRole('button', { name: 'Close page' }).click(); await expect(mine).toHaveCount(0); await a.getByRole('button', { name: 'Rename' }).click(); await a.keyboard.type('Launch film'); await a.keyboard.press('Enter'); await soon(async () => (await o()).text).toBe('Launch film')
 })
 
 test('Reactions: a viewer can stamp, point and talk without changing the board, and nonsense from a browser is ignored', async ({ browser }) => {

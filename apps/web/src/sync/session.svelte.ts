@@ -9,7 +9,7 @@ import { first, forget, keep, localKey, plural, toasts, who } from '../lib/app.s
 
 export type Details = { id: string; title: string; role: Role; workspace: { id: string; slug: string; name: string; role: Role | null }; workspace_access: Role | null; links_allowed: boolean; is_eval: boolean; trashed_at: string | null; starred: boolean; object_count: number; layout: number[][] }
 export type Timer = { /** when it ends */ end: number; ms: number }
-export type Peer = { client: number; id: string; name: string; colour: string; role: Role; cursor?: { x: number; y: number; /** the pointer has left the canvas */ off?: boolean; /** the laser is on */ down?: boolean; /** where it went since the last message, and the number of that message */ p?: number[]; n?: number } | null; /** what they are holding, or the stamp */ tool?: string; chat?: string | null; /** the newest reaction */ pop?: { n: number; e: string; x: number; y: number }; /** the newest part of a stroke that is still being drawn */ ink?: { id: string; c: string; w: number; m?: boolean; n: number; p: number[] } | null; selection?: string[]; editing?: string | null; view?: { x: number; y: number; z: number } }
+export type Peer = { client: number; /** the cell they are writing in */ cell?: unknown; id: string; name: string; colour: string; role: Role; cursor?: { x: number; y: number; /** the pointer has left the canvas */ off?: boolean; /** the laser is on */ down?: boolean; /** where it went since the last message, and the number of that message */ p?: number[]; n?: number } | null; /** what they are holding, or the stamp */ tool?: string; chat?: string | null; /** the newest reaction */ pop?: { n: number; e: string; x: number; y: number }; /** the newest part of a stroke that is still being drawn */ ink?: { id: string; c: string; w: number; m?: boolean; n: number; p: number[] } | null; selection?: string[]; editing?: string | null; view?: { x: number; y: number; z: number } }
 type Entry = { cs: Changeset } | { run: string }
 type Report = { sent: number; received: number; lost: { id: string; object: BoardObject }[] }
 const ME = 'me' // the origin of this browser's own edits
@@ -178,7 +178,7 @@ export class Session {
   /* ---------- people ---------- */
   #peers() {
     if (!this.synced) return
-    const list: Peer[] = []; for (const [client, s] of this.awareness.getStates() as Map<number, any>) if (client !== this.doc.clientID && s.user) list.push({ client, ...s.user, cursor: s.cursor, selection: s.selection, editing: s.editing, view: s.view, tool: s.tool, chat: s.chat, pop: s.pop, ink: s.ink })
+    const list: Peer[] = []; for (const [client, s] of this.awareness.getStates() as Map<number, any>) if (client !== this.doc.clientID && s.user) list.push({ client, ...s.user, cursor: s.cursor, selection: s.selection, editing: s.editing, cell: s.cell, view: s.view, tool: s.tool, chat: s.chat, pop: s.pop, ink: s.ink })
     for (const p of list) if (!this.names.has(p.id)) this.names = new Map(this.names).set(p.id, { name: p.name, colour: p.colour })
     this.#greet(list); this.people = this.#apart(list)
   }
@@ -195,7 +195,7 @@ export class Session {
     const came = list.filter(p => !this.#met!.has(p.id)); for (const p of came) this.#met.add(p.id)
     if (came.length && Date.now() - this.#metAt > 3000 && this.#met.size <= 9) toasts.show(`${came[0].name} is here`, { icon: 'users', ms: 3000 }) // those already here are not news
   }
-  share(field: 'cursor' | 'selection' | 'editing' | 'view' | 'tool' | 'chat' | 'pop' | 'ink', v: unknown) { this.awareness.setLocalStateField(field, v) }
+  share(field: 'cursor' | 'selection' | 'editing' | 'view' | 'tool' | 'chat' | 'pop' | 'ink' | 'cell', v: unknown) { this.awareness.setLocalStateField(field, v) }
   nameOf(by: string) { if (by === who.me?.user.id) return 'You'; if (by?.startsWith('run:')) return 'The facilitator'; return this.names.get(by)?.name ?? 'Someone' }
   /** Grouped, at most every ten seconds, for screen readers. */
   #announce() {

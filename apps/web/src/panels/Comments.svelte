@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { wordsOf } from '@mirro/board'
   import { can, type Comment, type Thread } from '@mirro/contracts'
   import { api } from '../lib/api.ts'
   import { ago, plural, router, toasts, who } from '../lib/app.svelte.ts'
@@ -12,7 +13,7 @@
   let show = $state<'open' | 'resolved' | 'mine' | 'ai'>('open'), editing = $state<string | null>(null)
   const me = who.me!.user.id, talk = $derived(can(s.role, 'comment.write')), all = $derived(s.threads.filter(t => t.comments.length)), is = { open: (t: Thread) => !t.resolved_at, resolved: (t: Thread) => !!t.resolved_at, mine: (t: Thread) => t.comments.some(c => c.mentions.includes(me)), ai: (t: Thread) => t.source === 'facilitator' && !t.resolved_at }, n = $derived({ open: all.filter(is.open).length, resolved: all.filter(is.resolved).length, mine: all.filter(is.mine).length, ai: all.filter(is.ai).length })
   const list = $derived(all.filter(t => is[show](t) || t.id === active)), one = $derived(all.find(t => t.id === active)), runs = $derived([...new Set(all.filter(is.ai).map(t => t.job_id))])
-  const about = (t: Thread) => { void b.rev; if (!t.object_id) return 'On the board'; const o = b.stage && s.object(t.object_id); return o ? (o.text ? `On “${o.text.replace(/\s+/g, ' ')}”` : 'On an object') : 'The note was deleted' }
+  const about = (t: Thread) => { void b.rev; if (!t.object_id) return 'On the board'; const o = b.stage && s.object(t.object_id); return o ? (wordsOf(o) ? `On “${wordsOf(o).replace(/\s+/g, ' ')}”` : 'On an object') : 'The note was deleted' }
   let last = ''; $effect(() => { if (one && s.ready && active !== last) { last = active!; const o = one.object_id && s.object(one.object_id); setTimeout(() => (o ? b.reveal([one!.object_id!]) : b.stage.setCamera({ z: b.view.z, x: one!.x - b.view.w / 2 / b.view.z, y: one!.y - b.view.h / 2 / b.view.z })), 60); if (one.resolved_at && show === 'open') show = 'resolved' } })
   const pick = (t: Thread) => { if (t.id !== active) router.set({ thread: t.id, panel: null }) }
   const put = (t: Thread) => { s.threads = s.threads.map(x => (x.id === t.id ? t : x)) }

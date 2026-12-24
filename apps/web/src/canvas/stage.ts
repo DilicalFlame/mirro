@@ -1,5 +1,5 @@
 import RBush from 'rbush'
-import { HAND, arrowHead, byZ, centre, connectorPoints, distanceToLine, edgeOf, extent, fit, inkPath, inkPoints, insideOutline, lineWidth, middle, outline, rough, shapePath, strokeOf, turnOf, upright, type Box, type Label, type Pt } from '@mirro/board'
+import { HAND, RIM, STRIP, arrowHead, byZ, cardOf, cellKey, centre, connectorPoints, distanceToLine, edgeOf, extent, fit, gridOf, headed, inkPath, inkPoints, insideOutline, lineWidth, middle, outline, rough, shapePath, shorten, strokeOf, turnOf, upright, type Box, type Label, type Pt } from '@mirro/board'
 import { PLAIN, inkOn, paletteOf, type BoardObject, type Look } from '@mirro/contracts'
 
 /* The document is the truth. This is a cache shaped for drawing: plain objects, a spatial index, and two canvases. */
@@ -40,6 +40,8 @@ export class Stage {
   /** Drawn on the live layer in place of the base one. */
   held = new Set<string>()
   editing: string | null = null
+  /** The cell of a table that is open, by its key. */
+  cell: string | null = null
   onCamera: () => void = () => {}
   drawLive: (c: CanvasRenderingContext2D) => boolean = () => false
   frames: number[] = []
@@ -50,7 +52,7 @@ export class Stage {
 
   constructor(base: HTMLCanvasElement, live: HTMLCanvasElement) { this.#base = base; this.#live = live; this.#b = base.getContext('2d')!; this.#l = live.getContext('2d')! }
   setLook(look: Look, dark: boolean) { this.look = look; this.pal = paletteOf(look, dark); const f = look.hand ? `${HAND}, ${SANS}` : SANS; if (f !== face) { face = f; fontsChanged() } this.redraw() }
-  get = (id: string): BoardObject | undefined => { const o = this.objs.get(id), v = this.over.get(id); return o && v ? { ...o, ...v } : o }
+  get = (id: string): BoardObject | undefined => { const o = this.objs.get(id), v = this.over.get(id); return o && v ? ({ ...o, ...v } as BoardObject) : o }
 
   /* ---------- the scene ---------- */
   #span(o: BoardObject): Item { const e = extent(o, this.get), p = o.type === 'connector' ? 16 + Math.min(140, o.text.length * 4) : 10 + (o.type === 'draw' ? lineWidth(o) / 2 : 0); return { id: o.id, minX: e.x - p, minY: e.y - (o.type === 'frame' ? 32 : p), maxX: e.x + e.w + p, maxY: e.y + e.h + p } }
@@ -146,12 +148,32 @@ export class Stage {
   #text(c: CanvasRenderingContext2D, o: BoardObject) {
     if (!o.text || this.editing === o.id) return
     const z = this.cam.z; if (z < 0.15) return
-    const t = labelOf(this.objs.get(o.id) && !this.over.has(o.id) ? this.objs.get(o.id)! : o), top = o.type === 'text' ? o.y + t.pad : o.y + t.dy + (o.h - t.lines.length * t.line) / 2, left = t.align === 'left', x = left ? o.x + t.pad : o.x + o.w / 2
-    const P = this.pal, ink = o.type === 'text' ? P[strokeOf(o)] : inkOn(P[o.fill], P.ink)
+    const t = labelOf(this.objs.get(o.id) && !this.over.has(o.id) ? this.objs.get(o.id)! : o), top = o.type === 'text' ? o.y + t.pad : o.y + t.dy + (o.h - t.lines.length * t.line) / 2
+    const P = this.pal; this.#words(c, o, t, top, o.type === 'text' ? P[strokeOf(o)] : inkOn(P[o.fill], P.ink), t.height > o.h && o.type !== 'text') // cut off only until the note has grown
+  }
+  #words(c: CanvasRenderingContext2D, o: BoardObject, t: Label, top: number, ink: string, cut: boolean) {
+    const z = this.cam.z, left = t.align === 'left', x = left ? o.x + t.pad : o.x + o.w / 2
     if (z < 0.3) { c.save(); c.globalAlpha *= 0.4; c.fillStyle = ink; t.lines.forEach((s, i) => { const w = measure(s, t.size, t.bold); if (w) c.fillRect(left ? x : x - w / 2, top + i * t.line + t.line * 0.3, w, t.size * 0.45) }); c.restore(); return }
-    c.save(); if (t.height > o.h && o.type !== 'text') { c.beginPath(); c.rect(o.x, o.y, o.w, o.h); c.clip() } // only until the note has grown
+    c.save(); if (cut) { c.beginPath(); c.rect(o.x, o.y, o.w, o.h); c.clip() }
     c.fillStyle = ink; c.font = `${t.bold ? 600 : 400} ${t.size}px ${face}`; c.textAlign = left ? 'left' : 'center'; c.textBaseline = 'alphabetic'
     t.lines.forEach((s, i) => c.fillText(s, x, top + i * t.line + t.size * 1.02)); c.restore()
+  }
+  #table(c: CanvasRenderingContext2D, o: BoardObject) {
+    const z = this.cam.z, P = this.pal, g = gridOf(o), v = this.view(), open = this.editing === o.id ? this.cell : null
+    c.setLineDash([]); c.fillStyle = P.white; box(c, o, z < 0.15 ? 0 : 6); c.fill()
+    if (headed(o) && g.rows.length && P[o.fill]) { c.fillStyle = P[o.fill]; c.beginPath(); c.roundRect(o.x, o.y, o.w, g.ys[1] - o.y, z < 0.15 ? 0 : g.rows.length > 1 ? [6, 6, 0, 0] : 6); c.fill() }
+    c.strokeStyle = P.edge; c.lineWidth = Math.max(1, 0.75 / z)
+    if (z > 0.1) { c.beginPath(); for (const x of g.xs.slice(1, -1)) { c.moveTo(x, o.y); c.lineTo(x, o.y + o.h) } for (const y of g.ys.slice(1, -1)) { c.moveTo(o.x, y); c.lineTo(o.x + o.w, y) } c.stroke() }
+    c.lineWidth = Math.max(1.5, 1 / z); box(c, o, z < 0.15 ? 0 : 6); c.stroke()
+    if (z >= 0.15) g.cells.forEach((row, j) => { if (!turnOf(o) && (g.ys[j] > v.y + v.h || g.ys[j + 1] < v.y)) return; row.forEach((cell, i) => { if (!cell.text || open === cellKey(g.rows[j].id, g.cols[i].id)) return; const t = labelOf(cell), high = t.lines.length * t.line; this.#words(c, cell, t, Math.max(cell.y + 2, cell.y + (cell.h - high) / 2), inkOn(P[cell.fill], P.ink), high > cell.h) }) })
+  }
+  /** A page from elsewhere: a card that names it. The page itself lies on top once somebody opens it. */
+  #card(c: CanvasRenderingContext2D, o: BoardObject) {
+    const z = this.cam.z, P = this.pal, h = o.h - STRIP - RIM; c.setLineDash([]); c.fillStyle = P.white; box(c, o, z < 0.15 ? 0 : 8); c.fill(); c.strokeStyle = P.edge; c.lineWidth = Math.max(1.5, 1 / z); c.stroke()
+    if (h > 0 && o.w > 3 * RIM) { c.fillStyle = P.mist; box(c, { x: o.x + RIM, y: o.y + STRIP, w: o.w - 2 * RIM, h }, 4); c.fill() }
+    if (z < 0.2) return
+    const { title, from } = cardOf(o), room = o.w - 28; c.textBaseline = 'alphabetic'; c.textAlign = 'left'; c.fillStyle = P.ink; c.font = `600 13px ${face}`; c.fillText(shorten(title, room, 13, measure, true), o.x + 14, o.y + 22)
+    if (h > 110) { c.textAlign = 'center'; c.fillStyle = P.slate; c.font = `400 12px ${face}`; c.fillText(shorten(from, room, 12, measure), o.x + o.w / 2, o.y + STRIP + h / 2 + 44) }
   }
   draw(c: CanvasRenderingContext2D, o: BoardObject) {
     const faint = this.faint.has(o.id); if (!faint && !turnOf(o)) return this.#draw(c, o)
@@ -173,6 +195,7 @@ export class Stage {
       return
     }
     if (o.type === 'draw') { c.fillStyle = P[strokeOf(o)]; if (o.style?.marker) { c.save(); c.globalAlpha *= 0.4 } c.fill(pathsOf(o, false, () => ({ fill: inkPath(inkPoints(o), lw, o.style?.marker), line: '' })).fill); if (o.style?.marker) c.restore(); return }
+    if (o.type === 'table') return this.#table(c, o); if (o.type === 'embed') return this.#card(c, o)
     if (o.type === 'image') { const i = this.picture(o.src!); if (i) { c.imageSmoothingQuality = 'high'; c.drawImage(i, o.x, o.y, o.w, o.h) } else { c.fillStyle = P.mist; box(c, o, 4); c.fill() } return }
     if (o.type === 'sticky') {
       if (z >= 0.15) { c.fillStyle = 'rgba(23,26,33,.09)'; c.fillRect(o.x + 3, o.y + 5, o.w - 6, o.h) }
