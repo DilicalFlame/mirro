@@ -12,12 +12,12 @@
   const frame = b.picked().find(o => o.type === 'frame')
   let format = $state<'PNG' | 'SVG' | 'PDF'>('PNG'), area = $state<'all' | 'frame' | 'view'>(frame ? 'frame' : 'all'), scale = $state(2), white = $state(true), busy = $state(false)
   // svelte-ignore state_referenced_locally
-  let pics = $state.raw(new Map<string, string>()); const all = b.objects(); void embed(all, b.s.id).then(m => (pics = m))
+  let pics = $state.raw(new Map<string, string>()); const all = b.objects(), came = embed(all, b.s.id).then(m => { pics = m })
   const part = $derived.by((): { list: BoardObject[]; box?: Box } => { if (area === 'all') return { list: all }; const box = area === 'frame' ? { x: frame!.x - 24, y: frame!.y - 48, w: frame!.w + 48, h: frame!.h + 72 } : b.stage.view(); return { box, list: all.filter(o => (area === 'frame' ? o.id === frame!.id || o.frame === frame!.id || inside(extent(o, b.stage.get), frame!) : overlaps(extent(o, b.stage.get), box))) } })
   const make = (k: number, bg = white) => toSvg(part.list, { box: part.box, background: bg, measure, scale: k, all, look: b.s.look, image: src => pics.get(src) }), svg = $derived(make(1)), size = $derived.by(() => { const m = /<svg[^>]*?width="([\d.]+)"[^>]*?height="([\d.]+)"/.exec(svg); return m ? [+m[1], +m[2]] : [0, 0] }), most = $derived(Math.min(1, 16000 / (Math.max(...size, 1) * scale), Math.sqrt(2e8 / (size[0] * size[1] * scale * scale || 1))))
   function save(x: Blob, ext: string) { const a = document.createElement('a'); a.href = URL.createObjectURL(x); a.download = `${title.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Board'}, ${new Date().toLocaleDateString('en-CA')}.${ext}`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10_000) }
   async function go() {
-    busy = true
+    busy = true; await came
     try {
       if (format === 'SVG') save(new Blob([await dressed(svg)], { type: 'image/svg+xml' }), 'svg')
       else if (format === 'PNG') { const k = scale * most; save(await png(make(k), size[0] * k, size[1] * k), 'png')

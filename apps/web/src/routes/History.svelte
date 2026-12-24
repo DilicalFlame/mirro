@@ -16,7 +16,7 @@
   $effect(() => { void named; void list() })
   $effect(() => { if (!at) { api('GET', `/boards/${id}/objects`).then(r => { look = r.look ?? PLAIN; show(r.objects) }).catch(() => {}); seen = null; return } const v = at; api('GET', `/boards/${id}/versions/${v}`).then(r => { if (at === v) { seen = r; show(r.objects) } }).catch(e => toasts.fail(e)) })
   function show(l: BoardObject[]) { if (!st) return; st.reset(l); const b = st.bounds(); if (!framed && b && st.w) { framed = true; st.setCamera(st.fitTo(b, 70)) } }
-  let look = $state.raw<Look>(PLAIN), ground = $state(''); $effect(() => { st?.setLook(look, isDark(look, tone.mine)); ground = st?.pal.canvas ?? '' })
+  let look = $state.raw<Look>(PLAIN), ground = $state(''); $effect(() => { const l = look, dark = isDark(l, tone.mine); st?.setLook(l, dark); ground = st?.pal.canvas ?? '' })
   onMount(() => {
     api('GET', '/boards/' + id).then(x => { d = x; document.title = `History of ${x.title} · Mirro` }).catch(e => (denied = e.message)); st = new Stage(base!, live!); st.onCamera = () => (z = st!.cam.z); st.picture = new Pics(id, () => st!.redraw()).get; st.setLook(look, isDark(look, tone.mine)); ground = st.pal.canvas
     const ro = new ResizeObserver(() => { const r = el!.getBoundingClientRect(); st!.resize(r.width, r.height); if (!framed && st!.objs.size) show([...st!.objs.values()]) }); ro.observe(el!); const off = wheel(el!, () => st!, () => {}); return () => { ro.disconnect(); off() }
