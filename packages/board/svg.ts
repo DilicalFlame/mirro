@@ -1,0 +1,82 @@
+import { PALETTE, type BoardObject } from '@mirro/contracts'
+import { byZ } from './doc.ts'
+import { boundsOf, connectorPoints, extent, middle, type Box, type Pt } from './geometry.ts'
+
+/* One description of how a board looks, for exports, thumbnails and (through wrap/fit/roundPath) the canvas itself. */
+export type Measure = (text: string, size: number, bold?: boolean) => number
+export const roughly: Measure = (t, size, bold) => t.length * size * (bold ? 0.58 : 0.54)
+
+export function wrap(text: string, width: number, size: number, measure: Measure, bold = false): string[] {
+  const out: string[] = []
+  for (const para of text.split('\n')) {
+    let line = ''
+    for (let word of para.split(' ')) {
+      const next = line ? line + ' ' + word : word
+      if (measure(next, size, bold) <= width) { line = next; continue }
+      if (line) out.push(line)
+      while (word.length > 1 && measure(word, size, bold) > width) { let n = word.length - 1; while (n > 1 && measure(word.slice(0, n), size, bold) > width) n--; out.push(word.slice(0, n)); word = word.slice(n) }
+      line = word
+    }
+    out.push(line)
+  }
+  return out
+}
+const STEPS = [24, 20, 18, 16, 14, 12]
+export type Label = { size: number; line: number; bold: boolean; align: 'left' | 'center'; lines: string[]; pad: number; height: number }
+/** Text shrinks in steps to fit its shape. When the last step does not fit, `height` tells the caller how far a note must grow. */
+export function fit(o: BoardObject, measure: Measure): Label {
+  const plainText = o.type === 'text', shape = o.type === 'rect' || o.type === 'ellipse', bold = o.style?.bold ?? shape
+  const pad = plainText ? 2 : o.type === 'ellipse' ? Math.min(o.w * 0.14, 40) : 12, align = o.style?.align ?? (plainText ? 'left' : 'center'), width = Math.max(8, o.w - 2 * pad)
+  const sizes = plainText || o.style?.size ? [o.style?.size ?? 20] : shape ? STEPS.slice(3) : STEPS
+  let last!: Label
+  for (const size of sizes) {
+    const lines = wrap(o.text, width, size, measure, bold), line = Math.round(size * 1.3)
+    last = { size, line, bold, align, lines, pad, height: lines.length * line + 2 * Math.min(pad, 12) }
+    const whole = !o.text.split(/\s/).some(w => measure(w, size, bold) > width) // a smaller size is better than a broken word
+    if (last.height <= o.h && whole) break
+  }
+  return last
+}
+export function roundPath(pts: Pt[], r = 8) {
+  let d = `M${f(pts[0][0])} ${f(pts[0][1])}`
+  for (let i = 1; i < pts.length - 1; i++) {
+    const [p, c, n] = [pts[i - 1], pts[i], pts[i + 1]], l1 = Math.hypot(c[0] - p[0], c[1] - p[1]), l2 = Math.hypot(n[0] - c[0], n[1] - c[1]), k = Math.min(r, l1 / 2, l2 / 2)
+    d += `L${f(c[0] + ((p[0] - c[0]) / l1) * k)} ${f(c[1] + ((p[1] - c[1]) / l1) * k)}Q${f(c[0])} ${f(c[1])} ${f(c[0] + ((n[0] - c[0]) / l2) * k)} ${f(c[1] + ((n[1] - c[1]) / l2) * k)}`
+  }
+  const e = pts[pts.length - 1]; return d + `L${f(e[0])} ${f(e[1])}`
+}
+/** The three corners of an arrow head that ends at q. */
+export function arrowHead(p: Pt, q: Pt, s = 11): Pt[] {
+  const a = Math.atan2(q[1] - p[1], q[0] - p[0]), at = (d: number): Pt => [q[0] - s * Math.cos(a - d), q[1] - s * Math.sin(a - d)]
+  return [q, at(0.42), at(-0.42)]
+}
+const f = (n: number) => +n.toFixed(2)
+const esc = (s: string) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
+const colour = (t: string) => PALETTE[t] ?? 'none'
+
+export function toSvg(list: BoardObject[], opt: { box?: Box; background?: boolean; measure?: Measure; scale?: number; pad?: number; text?: boolean; all?: BoardObject[] } = {}) {
+  const measure = opt.measure ?? roughly, at = new Map((opt.all ?? list).map(o => [o.id, o])), get = (id: string) => at.get(id), pad = opt.pad ?? 32
+  const b0 = opt.box ?? boundsOf(list.map(o => { const e = extent(o, get); return o.type === 'frame' ? { ...e, y: e.y - 30, h: e.h + 30 } : e })) ?? { x: 0, y: 0, w: 400, h: 260 }
+  const box = opt.box ? b0 : { x: b0.x - pad, y: b0.y - pad, w: b0.w + 2 * pad, h: b0.h + 2 * pad }, k = opt.scale ?? 1
+  const out: string[] = []
+  const say = (o: BoardObject) => {
+    if (opt.text === false || !o.text) return
+    const t = fit(o, measure), top = o.type === 'text' ? o.y + t.pad : o.y + (o.h - t.lines.length * t.line) / 2, x = t.align === 'left' ? o.x + t.pad : o.x + o.w / 2
+    out.push(`<text font-size="${t.size}"${t.bold ? ' font-weight="600"' : ''}${t.align === 'left' ? '' : ' text-anchor="middle"'}>${t.lines.map((l, i) => `<tspan x="${f(x)}" y="${f(top + i * t.line + t.size * 1.02)}">${esc(l) || ' '}</tspan>`).join('')}</text>`)
+  }
+  for (const o of [...list].sort((a, b) => Number(b.type === 'frame') - Number(a.type === 'frame') || byZ(a, b))) {
+    const r = `x="${f(o.x)}" y="${f(o.y)}" width="${f(o.w)}" height="${f(o.h)}"`, dash = o.style?.dash ? ' stroke-dasharray="7 5"' : ''
+    if (o.type === 'frame') { out.push(`<rect ${r} rx="6" fill="${colour(o.fill)}" stroke="${PALETTE.edge}" stroke-width="1.5"/>`); if (opt.text !== false && o.text) out.push(`<text x="${f(o.x + 2)}" y="${f(o.y - 10)}" font-size="16" font-weight="600" fill="${PALETTE.slate}">${esc(o.text.split('\n')[0])}</text>`) }
+    else if (o.type === 'sticky') { out.push(`<rect x="${f(o.x + 3)}" y="${f(o.y + 5)}" width="${f(o.w - 6)}" height="${f(o.h)}" rx="2" fill="#171A21" fill-opacity=".08"/><rect ${r} rx="2" fill="${colour(o.fill)}"${o.fill === 'white' ? ` stroke="${PALETTE.edge}"` : ''}/>`); say(o) }
+    else if (o.type === 'rect') { out.push(`<rect ${r} rx="8" fill="${colour(o.fill)}" stroke="${o.fill === 'cobalt-soft' ? PALETTE.cobalt : PALETTE.ink}" stroke-width="2"${dash}/>`); say(o) }
+    else if (o.type === 'ellipse') { out.push(`<ellipse cx="${f(o.x + o.w / 2)}" cy="${f(o.y + o.h / 2)}" rx="${f(o.w / 2)}" ry="${f(o.h / 2)}" fill="${colour(o.fill)}" stroke="${o.fill === 'cobalt-soft' ? PALETTE.cobalt : PALETTE.ink}" stroke-width="2"${dash}/>`); say(o) }
+    else if (o.type === 'text') say(o)
+    else {
+      const pts = connectorPoints(o, get), n = pts.length, head = (p: Pt, q: Pt) => `<path d="M${arrowHead(p, q).map(p => p.map(f).join(' ')).join('L')}Z" fill="${PALETTE.slate}"/>`
+      out.push(`<path d="${roundPath(pts)}" fill="none" stroke="${PALETTE.slate}" stroke-width="2"${dash}/>`)
+      if (o.style?.arrow !== 'none') out.push(head(pts[n - 2], pts[n - 1])); if (o.style?.arrow === 'both') out.push(head(pts[1], pts[0]))
+      if (o.text && opt.text !== false) { const [x, y] = middle(pts), w = measure(o.text, 13) + 12; out.push(`<rect x="${f(x - w / 2)}" y="${f(y - 10)}" width="${f(w)}" height="20" fill="${opt.background === false ? '#fff' : PALETTE.canvas}"/><text x="${f(x)}" y="${f(y + 4.5)}" font-size="13" text-anchor="middle" fill="${PALETTE.slate}">${esc(o.text)}</text>`) }
+    }
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${f(box.w * k)}" height="${f(box.h * k)}" viewBox="${f(box.x)} ${f(box.y)} ${f(box.w)} ${f(box.h)}" font-family="'IBM Plex Sans',system-ui,sans-serif" fill="${PALETTE.ink}">${opt.background === false ? '' : `<rect x="${f(box.x)}" y="${f(box.y)}" width="${f(box.w)}" height="${f(box.h)}" fill="#fff"/>`}${out.join('')}</svg>`
+}

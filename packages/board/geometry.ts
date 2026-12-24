@@ -1,0 +1,90 @@
+import type { BoardObject, End } from '@mirro/contracts'
+import type { ObjectJson, Ops, Patch } from './doc.ts'
+
+export type Box = { x: number; y: number; w: number; h: number }
+export type Pt = [number, number]
+type Side = 'n' | 'e' | 's' | 'w'
+type Get = (id: string) => Box | undefined
+
+export const boundsOf = (list: Box[]): Box | null => {
+  if (!list.length) return null
+  let x = Infinity, y = Infinity, r = -Infinity, b = -Infinity
+  for (const o of list) { x = Math.min(x, o.x, o.x + o.w); y = Math.min(y, o.y, o.y + o.h); r = Math.max(r, o.x, o.x + o.w); b = Math.max(b, o.y, o.y + o.h) }
+  return { x, y, w: r - x, h: b - y }
+}
+export const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+export const inside = (a: Box, b: Box) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h
+export const centre = (o: Box): Pt => [o.x + o.w / 2, o.y + o.h / 2]
+export const anchor = (o: Box, s: Side): Pt => (s === 'n' ? [o.x + o.w / 2, o.y] : s === 's' ? [o.x + o.w / 2, o.y + o.h] : s === 'w' ? [o.x, o.y + o.h / 2] : [o.x + o.w, o.y + o.h / 2])
+const OUT: Record<Side, Pt> = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] }
+
+/** The side that faces a point; "auto" keeps choosing it as shapes move. */
+function facing(o: Box, [x, y]: Pt): Side {
+  const [cx, cy] = centre(o), dx = x - cx, dy = y - cy
+  // compare the gaps, not the angles, so wide shapes still join side to side
+  return Math.abs(dx) - o.w / 2 >= Math.abs(dy) - o.h / 2 ? (dx > 0 ? 'e' : 'w') : dy > 0 ? 's' : 'n'
+}
+const pick = (e: End | undefined, o: Box, towards: Pt): Side => (!e?.side || e.side === 'auto' ? facing(o, towards) : e.side)
+
+/** A connector stores the ids it joins; its path is worked out when drawn. A missing shape leaves a free end at the box corner. */
+export function connectorPoints(c: Pick<BoardObject, 'x' | 'y' | 'w' | 'h' | 'from' | 'to' | 'style'>, get: Get): Pt[] {
+  const a = c.from ? get(c.from.id) : undefined, b = c.to ? get(c.to.id) : undefined
+  const freeA: Pt = [c.x, c.y], freeB: Pt = [c.x + c.w, c.y + c.h]
+  const sa = a && pick(c.from, a, b ? centre(b) : freeB), sb = b && pick(c.to, b, a ? centre(a) : freeA)
+  const p = a ? anchor(a, sa!) : freeA, q = b ? anchor(b, sb!) : freeB
+  if (c.style?.route === 'straight' || (!a && !b)) return [p, q]
+  const flat = Math.abs(q[0] - p[0]) >= Math.abs(q[1] - p[1])
+  const da = sa ? OUT[sa] : flat ? ([Math.sign(q[0] - p[0]) || 1, 0] as Pt) : ([0, Math.sign(q[1] - p[1]) || 1] as Pt)
+  const db = sb ? OUT[sb] : ([-da[0], -da[1]] as Pt)
+  return elbow(p, da, q, db)
+}
+function elbow(p: Pt, da: Pt, q: Pt, db: Pt): Pt[] {
+  const S = 20, ha = da[0] !== 0, hb = db[0] !== 0
+  if (ha && hb) {
+    if ((q[0] - p[0]) * da[0] > 0 && da[0] !== db[0]) { const m = (p[0] + q[0]) / 2; return tidy([p, [m, p[1]], [m, q[1]], q]) }
+    if (da[0] === db[0]) { const m = da[0] > 0 ? Math.max(p[0], q[0]) + S : Math.min(p[0], q[0]) - S; return tidy([p, [m, p[1]], [m, q[1]], q]) }
+    const a = p[0] + da[0] * S, b = q[0] + db[0] * S, m = (p[1] + q[1]) / 2; return tidy([p, [a, p[1]], [a, m], [b, m], [b, q[1]], q])
+  }
+  if (!ha && !hb) return elbow([p[1], p[0]], [da[1], 0], [q[1], q[0]], [db[1], 0]).map(([y, x]) => [x, y] as Pt)
+  const c: Pt = ha ? [q[0], p[1]] : [p[0], q[1]]
+  const ok = ha ? (q[0] - p[0]) * da[0] >= 0 && (p[1] - q[1]) * db[1] >= 0 : (q[1] - p[1]) * da[1] >= 0 && (p[0] - q[0]) * db[0] >= 0
+  if (ok) return tidy([p, c, q])
+  const a: Pt = [p[0] + da[0] * S, p[1] + da[1] * S], b: Pt = [q[0] + db[0] * S, q[1] + db[1] * S]
+  return tidy(ha ? [p, a, [a[0], b[1]], b, q] : [p, a, [b[0], a[1]], b, q])
+}
+const tidy = (pts: Pt[]) => pts.filter((p, i) => !i || Math.abs(p[0] - pts[i - 1][0]) + Math.abs(p[1] - pts[i - 1][1]) > 0.01)
+
+/** Half way along the line: where its label sits. */
+export function middle(pts: Pt[]): Pt {
+  const len = pts.slice(1).map((p, i) => Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1])); let left = len.reduce((a, b) => a + b, 0) / 2
+  for (let i = 0; i < len.length; i++) { if (left <= len[i]) { const t = len[i] ? left / len[i] : 0; return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t] } left -= len[i] }
+  return pts[0]
+}
+export function distanceToLine(pts: Pt[], x: number, y: number) {
+  let best = Infinity
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, ay] = pts[i - 1], dx = pts[i][0] - ax, dy = pts[i][1] - ay, l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l)) : 0
+    best = Math.min(best, Math.hypot(x - ax - t * dx, y - ay - t * dy))
+  }
+  return best
+}
+/** The box an object covers on the canvas. For a connector this follows its shapes. */
+export function extent(o: BoardObject, get: Get): Box {
+  if (o.type !== 'connector') return o
+  return boundsOf(connectorPoints(o, get).map(([x, y]) => ({ x, y, w: 0, h: 0 })))!
+}
+
+/** Deleting shapes leaves the connectors of others in place, each with a free end where the shape was. Their own frame's contents stay too. */
+export function removal(all: Iterable<BoardObject>, get: Get, ids: string[]): Ops {
+  const gone = new Set(ids), patch: Patch = {}
+  for (const o of all) {
+    if (gone.has(o.id)) continue
+    if (o.type === 'connector' && ((o.from && gone.has(o.from.id)) || (o.to && gone.has(o.to.id)))) {
+      const pts = connectorPoints(o, get), p = pts[0], q = pts[pts.length - 1]
+      patch[o.id] = { x: p[0], y: p[1], w: q[0] - p[0], h: q[1] - p[1], ...(o.from && gone.has(o.from.id) ? { from: null } : {}), ...(o.to && gone.has(o.to.id) ? { to: null } : {}) }
+    }
+    if (o.frame && gone.has(o.frame)) patch[o.id] = { ...patch[o.id], frame: null }
+  }
+  return { patch, remove: ids }
+}
+export type { ObjectJson }
