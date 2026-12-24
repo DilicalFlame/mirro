@@ -1,5 +1,6 @@
 <script lang="ts">
   import { boundsOf } from '@mirro/board'
+  import { tilt } from '../canvas/stage.ts'
   import { PALETTE as FIXED } from '@mirro/contracts'
   import type { Board } from '../canvas/board.svelte.ts'
   import type { Session } from '../sync/session.svelte.ts'
@@ -11,7 +12,7 @@
     k = Math.min((W - 16) / u.w, (H - 16) / u.h); box = { x: u.x - (W / k - u.w) / 2, y: u.y - (H / k - u.h) / 2, w: 0, h: 0 }
     c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, W, H); const r = (o: { x: number; y: number; w: number; h: number }) => [(o.x - box.x) * k, (o.y - box.y) * k, Math.max(1, o.w * k), Math.max(1, o.h * k)] as const
     for (const o of b.stage.objs.values()) if (o.type === 'frame') { c.fillStyle = PALETTE.white; c.strokeStyle = PALETTE.edge; c.fillRect(...r(o)); c.strokeRect(...r(o)) }
-    for (const o of b.stage.objs.values()) if (o.type !== 'frame' && o.type !== 'connector' && o.type !== 'text') { c.fillStyle = ['canary', 'rose', 'peach', 'mint', 'lilac'].includes(o.fill) ? PALETTE[o.fill] : PALETTE.edge; c.fillRect(...r(o)) }
+    for (const o of b.stage.objs.values()) if (o.type !== 'frame' && o.type !== 'connector' && o.type !== 'text') { c.fillStyle = ['canary', 'rose', 'peach', 'mint', 'lilac'].includes(o.fill) ? PALETTE[o.fill] : PALETTE.edge; if (o.turn) { c.save(); c.scale(k, k); c.translate(-box.x, -box.y); tilt(c, o); c.fillRect(o.x, o.y, o.w, o.h); c.restore() } else c.fillRect(...r(o)) }
     c.strokeStyle = PALETTE.cobalt; c.lineWidth = 1.5; c.strokeRect(...r(v)); c.lineWidth = 1
     for (const p of s.people) if (p.cursor) { const x = (p.cursor.x - box.x) * k, y = (p.cursor.y - box.y) * k; c.fillStyle = FIXED[p.colour] ?? FIXED.slate; c.strokeStyle = p.colour === 'canary' ? FIXED.ink : '#fff'; c.beginPath(); c.arc(Math.min(W - 4, Math.max(4, x)), Math.min(H - 4, Math.max(4, y)), 3.2, 0, 7); c.fill(); c.stroke() }
   }

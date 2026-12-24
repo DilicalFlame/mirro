@@ -114,7 +114,8 @@ test('Live cursors: they move with a person, stay when the pointer leaves, and l
   await b.mouse.move(400, 300); await soon(() => ink(400, 300)).toBe(255)
   await b.mouse.move(700, 500, { steps: 6 }); await soon(() => ink(700, 500)).toBe(255); expect(await ink(400, 300)).toBe(0) // the last place arrives, and nothing is left behind
   await b.mouse.move(700, 20); await soon(() => ink(700, 500)).toBeLessThan(200); await a.waitForTimeout(600); expect(await ink(700, 500)).toBeGreaterThan(60) // over the header: dimmed, still there
-  const chip = a.getByRole('button', { name: /^Go to Editor/ }); await b.mouse.move(700, 500); for (let i = 0; i < 3; i++) await b.mouse.wheel(900, 0); await chip.click(); await expect(chip).toHaveCount(0)
+  const chip = a.getByRole('button', { name: /^Go to Editor/ }); await b.mouse.move(700, 500); for (let i = 0; i < 3; i++) await b.mouse.wheel(900, 0); await b.waitForTimeout(300); await chip.click(); // the last place they scrolled to has arrived
+  await expect(chip).toHaveCount(0)
   await b.close(); await expect(a.getByRole('button', { name: '1 people here' })).toBeVisible()
 })
 
@@ -136,6 +137,21 @@ test('Laser: the trail shows on your own screen and on everybody else’s, also 
   let n = 0; const sweep = async () => { n++; await a.mouse.move(n % 2 ? 700 : 400, 400, { steps: 10 }) }
   await soon(async () => { await sweep(); return trail(a) }).toBe(true); await soon(async () => { await sweep(); return trail(b) }).toBe(true)
   await a.mouse.up(); await a.mouse.move(900, 300); await soon(() => trail(a)).toBe(false); await soon(() => trail(b)).toBe(false); expect(await objects(s)).toEqual([])
+})
+
+test('Turning: the handle catches at right angles, a turned note resizes from its own corner, lines hold on, and undo takes it back', async ({ browser }) => {
+  const s = await session(), n = await add(s, { type: 'sticky', x: 0, y: 0, text: 'Turn me' }), t = await add(s, { type: 'rect', x: 500, y: 0, w: 160, h: 100 }); await add(s, { type: 'connector', x: 0, y: 0, from: { id: n.id }, to: { id: t.id } })
+  const [a, b] = await Promise.all([open(browser, s, 'owner'), open(browser, s, 'editor')]), now = async () => (await objects(s)).find(o => o.id === n.id)!, mid = await at(a, { x: 80, y: 80 }), unit = (await at(a, { x: 180, y: 80 })).x - mid.x, k = unit / 100
+  const go = async (from: { x: number; y: number }, to: { x: number; y: number }, key?: string) => { await a.mouse.move(from.x, from.y); await a.mouse.down(); if (key) await a.keyboard.down(key); await a.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 4 }); await a.mouse.move(to.x, to.y, { steps: 6 }); await a.mouse.up(); if (key) await a.keyboard.up(key) }
+  const far = 80 * k + 17, knob = (deg: number) => { const r = ((135 + deg) * Math.PI) / 180, d = far * Math.SQRT2; return { x: mid.x + d * Math.cos(r), y: mid.y + d * Math.sin(r) } }
+  await a.mouse.click(mid.x, mid.y); await go(knob(0), knob(91)); await soon(async () => (await now()).turn).toBe(90); await go(knob(90), knob(127), 'Shift'); await soon(async () => (await now()).turn).toBe(120); expect(await now()).toMatchObject({ x: 0, y: 0, w: 160, h: 160 })
+  // pull the corner that was the lower right one; the upper left one stays where it is seen
+  const seen = (o: { x: number; y: number; w: number; h: number; turn?: number }, sx: number, sy: number) => { const r = ((o.turn ?? 0) * Math.PI) / 180, x = (sx * o.w) / 2, y = (sy * o.h) / 2; return [o.x + o.w / 2 + x * Math.cos(r) - y * Math.sin(r), o.y + o.h / 2 + x * Math.sin(r) + y * Math.cos(r)] }
+  const before = await now(), [cx, cy] = seen(before, 1, 1), [px, py] = seen(before, -1, -1), corner = await at(a, { x: cx, y: cy }); await go(corner, { x: corner.x - 70 * k, y: corner.y + 10 * k }); await soon(async () => (await now()).w).toBeGreaterThan(165)
+  const after = await now(), [qx, qy] = seen(after, -1, -1); expect(Math.hypot(qx - px, qy - py)).toBeLessThan(1.5); expect(after.turn).toBe(120)
+  await a.keyboard.press('.'); await soon(async () => (await now()).turn).toBe(135); await a.keyboard.press('Enter'); await a.keyboard.type(' again'); await expect(a.locator('.cv textarea')).toHaveCSS('rotate', '135deg'); await a.keyboard.press('Escape'); await expect(list(b).getByText(/^Sticky note, Turn me again/)).toBeAttached()
+  await a.keyboard.press('Control+z'); await a.keyboard.press('Control+z'); await a.keyboard.press('Control+z'); await a.keyboard.press('Control+z'); await a.keyboard.press('Control+z'); await soon(async () => { const o = await now(); return { ...o, turn: o.turn ?? 0 } }).toMatchObject({ x: 0, y: 0, w: 160, h: 160, text: 'Turn me', turn: 0 })
+  await a.keyboard.press('Control+a'); await a.keyboard.press('.'); await soon(async () => (await objects(s)).filter(o => o.turn === 15).length).toBe(2); expect((await objects(s)).find(o => o.type === 'connector')).toMatchObject({ from: { id: n.id }, to: { id: t.id } })
 })
 
 test('Reactions: a viewer can stamp, point and talk without changing the board, and nonsense from a browser is ignored', async ({ browser }) => {

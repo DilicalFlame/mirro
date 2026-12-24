@@ -1,12 +1,12 @@
 import { flushSync } from 'svelte'
-import { MARKER, PEN, SIZE, anchor, beamPath, boundsOf, centre, connectorPoints, extent, freeSpot, fromExcalidraw, guess, inkBox, inkPath, inside, lowZ, nextZ, objectsOf, overlaps, removal, topZ, valid, type Box, type ObjectJson, type Patch, type Pt } from '@mirro/board'
+import { MARKER, PEN, SIZE, anchor, beamPath, boundsOf, centre, connectorPoints, extent, freeSpot, fromExcalidraw, guess, inkBox, inkPath, inside, lowZ, leaning, nextZ, objectsOf, overlaps, reboxed, removal, spin, topZ, turnOf, upright, valid, type Box, type ObjectJson, type Patch, type Pt } from '@mirro/board'
 import { LIMITS, PALETTE as FIXED, SHAPES, inkOn, isDark, newId, paletteOf, type BoardObject, type End, type ObjectType, type Shape, type Style } from '@mirro/contracts'
 import { api, blob } from '../lib/api.ts'
 import { Pics } from './pics.ts'
 import { calm, first, localKey, plural, toasts, tone, who } from '../lib/app.svelte.ts'
 import { GLYPHS, STAMPS, glyphPaths, pointer } from './glyphs.ts'
 import type { Peer, Session } from '../sync/session.svelte.ts'
-import { SANS, Stage, box as roundBox, labelOf, line, measure, wheel, type Camera } from './stage.ts'
+import { SANS, Stage, box as roundBox, labelOf, line, measure, tilt, wheel, type Camera } from './stage.ts'
 
 export type Tool = 'select' | 'hand' | 'zoom' | 'pen' | 'marker' | 'eraser' | 'laser' | 'sticky' | 'rect' | 'ellipse' | Shape | 'text' | 'connector' | 'frame' | 'image' | 'stamp' | 'comment' | 'voice'
 export const DRAWS: Tool[] = ['pen', 'marker'], FORMS: Tool[] = ['rect', 'ellipse', ...SHAPES]
@@ -26,6 +26,10 @@ const shape = (o?: BoardObject | null) => !!o && o.type !== 'connector' && o.typ
 export const VOTABLE: ObjectType[] = ['sticky', 'rect', 'ellipse', 'text', 'image']
 /** What a line can be joined to. */
 const joins = (o?: BoardObject | null) => shape(o) && o!.type !== 'draw'
+/** A new height for an object whose top edge stays where it is seen. */
+const taller = (o: BoardObject, h: number) => { if (!turnOf(o)) return { h }; const n = reboxed(o, { x: o.x, y: o.y, w: o.w, h }); return { x: n.x, y: n.y, h } }
+/** 0 to 360, in tenths of a degree. */
+const round360 = (d: number) => (Math.round((((d % 360) + 360) % 360) * 10) / 10) % 360
 const saved = <T>(k: string, or: T): T => { try { return JSON.parse(localStorage.getItem('mirro:' + k)!) ?? or } catch { return or } }
 type Ink = { pts: Pt[]; colour: string; size: number; marker: boolean; shape: ReturnType<typeof guess> }
 /** What a person does to the board: tools, selection, gestures, and everything drawn above the objects. */
@@ -62,7 +66,7 @@ export class Board {
   #touch = new Map<number, Pt>(); #pinch: { d: number; z: number } | null = null; #press: any
   #marquee: Box | null = null; #guides: Guide[] = []; #label: { text: string; x: number; y: number } | null = null; #ghost: Box | null = null; #wire: ObjectJson | null = null; #target: { id: string; side?: string } | null = null
   #ink: Ink | null = null; #inks = new Map<number, { id: string; pts: Pt[]; c: string; w: number; m: boolean; seen: number }>(); #beams = new Map<number, Beam>(); #seen = new Map<number, number>(); #pops: { e: string; x: number; y: number; t: number }[] = []; #popped = new Map<number, number>(); #popN = 0
-  #flash = new Map<string, { until: number; colour: string }>(); #cur = new Map<number, { x: number; y: number; sx: number; sy: number; t: number; f: number; p: Peer }>(); #glide = new Map<string, { fx: number; fy: number; t: number; ms: number }>()
+  #flash = new Map<string, { until: number; colour: string }>(); #cur = new Map<number, { x: number; y: number; sx: number; sy: number; t: number; f: number; p: Peer }>(); #glide = new Map<string, { fx: number; fy: number; turn: number; t: number; ms: number }>()
   #fresh: { id: string; by: 'key' | 'click' } | null = null; #sent = 0; #nudge: any; #cam: any; #last = { cursor: 0, view: 0 }; #move: { to: Camera; from: Camera; t: number } | null = null; #clip = 0
 
   constructor(s: Session) {
@@ -118,7 +122,7 @@ export class Board {
     for (const id of ids) {
       const o = this.s.object(id), ok = o && valid(o) ? o : null, was = this.stage.get(id)
       if (!ok) { gone ||= this.sel.includes(id); this.#glide.delete(id) }
-      else if (!how.local && was && was.type !== 'connector' && (was.x !== ok.x || was.y !== ok.y) && !this.stage.held.has(id) && !calm() && !document.hidden) { this.#glide.set(id, { fx: was.x, fy: was.y, t: now, ms: how.run ? 240 : 80 }); glide.push([id, { x: was.x, y: was.y }]) }
+      else if (!how.local && was && was.type !== 'connector' && (was.x !== ok.x || was.y !== ok.y || turnOf(was) !== turnOf(ok)) && !this.stage.held.has(id) && !calm() && !document.hidden) { this.#glide.set(id, { fx: was.x, fy: was.y, turn: turnOf(was), t: now, ms: how.run ? 240 : 80 }); glide.push([id, { x: was.x, y: was.y, turn: turnOf(was) }]) }
       list.push([id, ok])
     }
     this.stage.update(list); if (glide.length) { this.stage.shift(glide); this.#run() }
@@ -131,7 +135,7 @@ export class Board {
     if (this.#running) return; this.#running = true
     const step = () => {
       const now = performance.now(), out: [string, Partial<BoardObject> | null][] = []
-      for (const [id, g] of this.#glide) { const o = this.stage.objs.get(id), t = Math.min(1, (now - g.t) / g.ms), k = 1 - (1 - t) ** 3; if (!o || t >= 1) { this.#glide.delete(id); if (!this.stage.held.has(id)) out.push([id, null]) } else out.push([id, { x: g.fx + (o.x - g.fx) * k, y: g.fy + (o.y - g.fy) * k }]) }
+      for (const [id, g] of this.#glide) { const o = this.stage.objs.get(id), t = Math.min(1, (now - g.t) / g.ms), k = 1 - (1 - t) ** 3; if (!o || t >= 1) { this.#glide.delete(id); if (!this.stage.held.has(id)) out.push([id, null]) } else out.push([id, { x: g.fx + (o.x - g.fx) * k, y: g.fy + (o.y - g.fy) * k, turn: g.turn + (((turnOf(o) - g.turn + 540) % 360) - 180) * k }]) }
       if (out.length) this.stage.shift(out)
       const m = this.#move; if (m) { const t = Math.min(1, (now - m.t) / 240), k = 1 - (1 - t) ** 3, z = m.from.z * (m.to.z / m.from.z) ** k, w = this.stage.w / 2, h = this.stage.h / 2, cx = m.from.x + w / m.from.z, cy = m.from.y + h / m.from.z, tx = m.to.x + w / m.to.z, ty = m.to.y + h / m.to.z; this.stage.setCamera({ z, x: cx + (tx - cx) * k - w / z, y: cy + (ty - cy) * k - h / z }); if (t >= 1) this.#move = null }
       if (this.#glide.size || this.#move) requestAnimationFrame(step); else this.#running = false
@@ -150,8 +154,9 @@ export class Board {
   reveal(ids: string[], ms = 2000) { const l = ids.map(i => this.stage.get(i)!).filter(Boolean), b = this.box(l); if (!b) return false; this.follow = null; if (!inside(b, this.stage.view())) this.travel(this.stage.fitTo(b, 120, Math.max(this.stage.cam.z, 0.8))); if (ms) this.flash(ids, ms); return true }
   flash(ids: string[], ms: number, colour = this.stage?.pal.cobalt) { for (const i of ids) this.#flash.set(i, { until: performance.now() + ms, colour }); this.stage?.wake(); setTimeout(() => this.stage?.wake(), ms + 20) }
   box(list: BoardObject[]): Box | null { return boundsOf(list.map(o => extent(o, this.stage.get))) }
+  #solid(): Box[] { return this.objects().filter(o => o.type !== 'connector').map(o => extent(o, this.stage.get)) }
   /** The nearest empty space to the middle of the view. */
-  roomFor(w: number, h: number) { const [x, y] = this.middle(); return freeSpot({ x: Math.round(x - w / 2), y: Math.round(y - h / 2), w, h }, this.objects().filter(o => o.type !== 'connector')) }
+  roomFor(w: number, h: number) { const [x, y] = this.middle(); return freeSpot({ x: Math.round(x - w / 2), y: Math.round(y - h / 2), w, h }, this.#solid()) }
   middle(): Pt { return centre(this.stage.view()) }
 
   /* ---------- others ---------- */
@@ -214,7 +219,7 @@ export class Board {
     const list = d.objects.flatMap(({ file, ...o }) => (o.type !== 'image' ? [o] : up.has(file) ? [{ ...o, src: up.get(file) }] : [])).map((o, i) => ({ text: '', fill: 'none', z: 'a' + String(i).padStart(6, '0'), ...o }) as unknown as BoardObject).filter(valid), b = this.box(list) ?? (list.length ? boundsOf(list) : null)
     toasts.drop(note); if (!b) { toasts.show('There was nothing in it to add', { tone: 'bad' }); return true }
     this.#place(list, Math.round(at[0] - b.x - b.w / 2), Math.round(at[1] - b.y - b.h / 2)); if (empty && d.hand) this.s.setMeta({ hand: true }); this.pick('select'); this.fitAll()
-    const less = [...(d.turned ? [`${plural(d.turned, 'object')} stood at an angle and ${d.turned > 1 ? 'are' : 'is'} upright now.`] : []), ...(lost ? [`${plural(lost, 'picture')} could not be added.`] : [])]; toasts.show(`Added ${plural(list.length, 'object')} from Excalidraw`, less.length ? { detail: less.join(' ') } : {})
+    toasts.show(`Added ${plural(list.length, 'object')} from Excalidraw`, lost ? { detail: `${plural(lost, 'picture')} could not be added.` } : {})
     return true
   }
   /** The server takes no SVG, because one can carry scripts: it goes up as a plain picture. */
@@ -246,7 +251,7 @@ export class Board {
   #pt(e: { clientX: number; clientY: number }): Pt { const r = this.#el.getBoundingClientRect(); this.#atScreen = [e.clientX - r.left, e.clientY - r.top]; return this.stage.toWorld(...this.#atScreen) }
   #look() { const m = this.mode; this.cursor = this.#drag?.cursor ?? (this.#space || m === 'hand' ? 'grab' : m === 'zoom' ? 'zoom-in' : m === 'select' ? '' : m === 'text' ? 'text' : this.#held(m)) }
   /** Your own pointer is the tool too, in the colour it writes in. */
-  #held(m: Tool) { const P = this.stage?.pal ?? FIXED; return pointer(m === 'stamp' ? this.kit.stamp : m, P[m === 'pen' ? this.kit.pen : m === 'marker' ? this.kit.marker : m === 'laser' ? 'red' : m === 'sticky' ? this.fill : 'ink'] ?? P.ink, P.canvas) }
+  #held(m: Tool | 'turn') { const P = this.stage?.pal ?? FIXED; return pointer(m === 'stamp' ? this.kit.stamp : m, P[m === 'pen' ? this.kit.pen : m === 'marker' ? this.kit.marker : m === 'laser' ? 'red' : m === 'sticky' ? this.fill : 'ink'] ?? P.ink, P.canvas) }
   pick(t: Tool, keep = false) { this.stopEdit(); this.tool = t; this.#keep = keep || STAYS.includes(t); if (DRAWS.includes(t)) this.kit.draw = t; if (FORMS.includes(t)) this.kit.form = t; if (this.chat !== null) this.say(null); if (t !== 'select') this.sel = []; if (t !== 'comment') this.comment = null; this.#look() }
   #used() { if (!this.#keep) this.tool = 'select'; this.#look() }
 
@@ -314,7 +319,7 @@ export class Board {
     }
     if (!o) {
       const had = add ? this.sel : []; this.sel = had
-      return { move: (_, q) => { const b = (this.#marquee = { x: Math.min(p[0], q[0]), y: Math.min(p[1], q[1]), w: Math.abs(q[0] - p[0]), h: Math.abs(q[1] - p[1]) }); this.dragging = true; const inBox = this.stage.within(b).filter(o => (o.type === 'frame' ? inside(o, b) && !o.style?.locked : o.type === 'connector' ? inside(extent(o, this.stage.get), b) : overlaps(o, b) && !o.style?.locked)).map(o => o.id); this.sel = [...new Set([...had, ...inBox])] }, up: () => {} }
+      return { move: (_, q) => { const b = (this.#marquee = { x: Math.min(p[0], q[0]), y: Math.min(p[1], q[1]), w: Math.abs(q[0] - p[0]), h: Math.abs(q[1] - p[1]) }); this.dragging = true; const inBox = this.stage.within(b).filter(o => (o.type === 'frame' ? inside(o, b) && !o.style?.locked : o.type === 'connector' ? inside(extent(o, this.stage.get), b) : overlaps(extent(o, this.stage.get), b) && !o.style?.locked)).map(o => o.id); this.sel = [...new Set([...had, ...inBox])] }, up: () => {} }
     }
     if (add) { this.sel = this.sel.includes(o.id) ? this.sel.filter(i => i !== o.id) : [...this.sel, o.id]; return null }
     const was = this.sel.includes(o.id); if (!was) this.sel = [o.id]
@@ -346,7 +351,7 @@ export class Board {
   #in(p: Pt) { const f = this.frameAt(p); return f ? { frame: f.id } : {} }
 
   /* ---------- snapping ---------- */
-  lines(not: Set<string>) { const xs: [number, Box][] = [], ys: [number, Box][] = []; for (const o of this.stage.within(this.stage.view()).slice(0, 500)) if (o.type !== 'connector' && !not.has(o.id)) for (const k of [0, 0.5, 1]) { xs.push([o.x + o.w * k, o]); ys.push([o.y + o.h * k, o]) } return { xs, ys } }
+  lines(not: Set<string>) { const xs: [number, Box][] = [], ys: [number, Box][] = []; for (const o of this.stage.within(this.stage.view()).slice(0, 500)) if (o.type !== 'connector' && !not.has(o.id)) { const e = extent(o, this.stage.get); for (const k of [0, 0.5, 1]) { xs.push([e.x + e.w * k, e]); ys.push([e.y + e.h * k, e]) } } return { xs, ys } }
   #snap(b: Box, l: ReturnType<Board['lines']>, kx: number[], ky: number[]): Pt {
     const m = SNAP / this.stage.cam.z, near = (list: [number, Box][], at: number[]) => { let best = m, d = 0, hit: [number, Box] | null = null; for (const [v, o] of list) for (const a of at) if (Math.abs(v - a) < best) { best = Math.abs(v - a); d = v - a; hit = [v, o] } return { d, hit } }
     const x = near(l.xs, kx.map(k => b.x + b.w * k)), y = near(l.ys, ky.map(k => b.y + b.h * k))
@@ -355,40 +360,84 @@ export class Board {
   }
 
   /* ---------- handles ---------- */
+  /** What a press would take hold of: the nearest of the handles, if one is near enough. */
   #handle(p: Pt, more = 0): { cursor: string; start: (p: Pt) => Drag } | null {
-    const list = this.picked(), z = this.stage.cam.z, r = (7 + more) / z, near = (x: number, y: number, k = r) => Math.abs(p[0] - x) <= k && Math.abs(p[1] - y) <= k
+    const list = this.picked(), z = this.stage.cam.z, r = (7 + more) / z, found: { d: number; cursor: string; start: (p: Pt) => Drag }[] = [], near = (x: number, y: number, k = r) => Math.abs(p[0] - x) <= k && Math.abs(p[1] - y) <= k
     if (!list.length || this.editing || !this.s.canEdit) return null
     if (list.length === 1 && list[0].type === 'connector') { const pts = connectorPoints(list[0], this.stage.get); for (const [end, q] of [['from', pts[0]], ['to', pts[pts.length - 1]]] as const) if (near(...q, r * 1.3)) return { cursor: 'crosshair', start: () => this.#rewire(list[0], end) }; return null }
     if (list.some(o => o.style?.locked)) return null
-    const b = this.box(list)!
-    if (list.length === 1 && joins(list[0]) && list[0].type !== 'text') for (const s of SIDES) { const q = this.#dot(b, s); if (near(...q, r)) return { cursor: 'crosshair', start: () => this.#wiring(q, { id: list[0].id, side: 'auto' }, s) } }
-    for (const [hx, hy] of HANDLES) { if (list.length === 1 && list[0].type === 'text' && hy) continue; if (near(b.x + ((hx + 1) / 2) * b.w, b.y + ((hy + 1) / 2) * b.h)) return { cursor: !hx ? 'ns-resize' : !hy ? 'ew-resize' : hx === hy ? 'nwse-resize' : 'nesw-resize', start: q => this.#sizing(list, b, hx, hy, q) } }
-    return null
+    // one object is held by its own corners, however it is turned
+    const solo = list.length === 1 ? list[0] : null, b: Box = solo ?? this.box(list)!, lean = solo ? turnOf(solo) : 0, at = solo ? upright(solo, p) : p, add = ([x, y]: Pt, cursor: string, start: (p: Pt) => Drag) => { const d = Math.max(Math.abs(at[0] - x), Math.abs(at[1] - y)); if (d <= r) found.push({ d, cursor, start }) }
+    if (solo && joins(solo) && solo.type !== 'text') SIDES.forEach((s, i) => add(this.#dot(b, s), 'crosshair', q => this.#wiring(q, { id: solo.id, side: 'auto' }, SIDES[(i + Math.round(lean / 90) + 8) % 4])))
+    for (const [hx, hy] of this.#corners(list)) add([b.x + ((hx + 1) / 2) * b.w, b.y + ((hy + 1) / 2) * b.h], resizer(hx, hy, lean), q => this.#sizing(list, b, hx, hy, q))
+    if (list.some(shape) && !list.some(o => o.type === 'frame')) {
+      const turn = (q: Pt) => this.#turning(list, q), look = this.#held('turn'); add(this.#knob(b), look, turn)
+      // just outside a corner turns too, as in other drawing programs
+      if (!found.length && !more) for (const [x, y] of [[b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.h], [b.x + b.w, b.y + b.h]]) if (Math.hypot(at[0] - x, at[1] - y) * z < 16 && (at[0] < b.x || at[0] > b.x + b.w) && (at[1] < b.y || at[1] > b.y + b.h)) found.push({ d: 0, cursor: look, start: turn })
+    }
+    return found.sort((a, b) => a.d - b.d)[0] ?? null
   }
+  /** The handles that resize. Text only gets wider; a group with something turned in it keeps its proportions. */
+  #corners(list: BoardObject[]) { const wide = list.length === 1 && list[0].type === 'text', even = list.length > 1 && list.some(turnOf); return HANDLES.filter(([hx, hy]) => !(wide && hy) && !(even && !(hx && hy))) }
+  /** The handle that turns, beyond the lower left corner. */
+  #knob(b: Box): Pt { const g = 17 / this.stage.cam.z; return [b.x - g, b.y + b.h + g] }
   #dot(b: Box, s: (typeof SIDES)[number]): Pt { const g = 20 / this.stage.cam.z; return anchor({ x: b.x - g, y: b.y - g, w: b.w + 2 * g, h: b.h + 2 * g }, s) }
   #sizing(list: BoardObject[], b: Box, hx: number, hy: number, p: Pt): Drag {
-    const movable = list.filter(o => !(o.type === 'connector' && o.from && o.to)), ids = movable.map(o => o.id), solid = movable.filter(o => o.type !== 'connector'), minX = Math.max(...solid.map(o => Math.min(1, 24 / o.w)), 0.01), minY = Math.max(...solid.map(o => Math.min(1, 24 / o.h)), 0.01), whole = solid.length > 0 && solid.every(o => o.type === 'image' || o.type === 'draw'), lines = this.lines(new Set(ids)); let now: Patch = {}, far = false
+    const movable = list.filter(o => !(o.type === 'connector' && o.from && o.to)), ids = movable.map(o => o.id), solid = movable.filter(o => o.type !== 'connector'), minX = Math.max(...solid.map(o => Math.min(1, 24 / o.w)), 0.01), minY = Math.max(...solid.map(o => Math.min(1, 24 / o.h)), 0.01), solo = list.length === 1 ? list[0] : null, lean = solo ? turnOf(solo) : 0, even = !solo && list.some(turnOf), whole = solid.length > 0 && solid.every(o => o.type === 'image' || o.type === 'draw'), lines = this.lines(new Set(ids)); let now: Patch = {}, far = false
     return {
-      cursor: !hx ? 'ns-resize' : !hy ? 'ew-resize' : hx === hy ? 'nwse-resize' : 'nesw-resize',
+      cursor: resizer(hx, hy, lean),
       move: (e, q) => {
-        let dx = q[0] - p[0], dy = q[1] - p[1]; if (!far) { if (Math.hypot(dx, dy) * this.stage.cam.z < 2) return; far = true; this.dragging = true; this.stage.hold(ids) }
+        let [dx, dy] = spin([q[0] - p[0], q[1] - p[1]], [0, 0], -lean); if (!far) { if (Math.hypot(dx, dy) * this.stage.cam.z < 2) return; far = true; this.dragging = true; this.stage.hold(ids) }
         this.#guides = []; const raw = (): Box => ({ x: hx < 0 ? b.x + dx : b.x, y: hy < 0 ? b.y + dy : b.y, w: b.w + hx * dx, h: b.h + hy * dy })
-        if (!e.altKey && e.shiftKey === whole) { const s = this.#snap(raw(), lines, hx ? [(hx + 1) / 2] : [], hy ? [(hy + 1) / 2] : []); dx += s[0]; dy += s[1] }
-        let kx = Math.max(minX, (b.w + hx * dx) / b.w), ky = Math.max(minY, (b.h + hy * dy) / b.h); if (e.shiftKey !== whole && hx && hy) kx = ky = Math.max(kx, ky, minX, minY)
+        if (!e.altKey && !lean && !even && e.shiftKey === whole) { const s = this.#snap(raw(), lines, hx ? [(hx + 1) / 2] : [], hy ? [(hy + 1) / 2] : []); dx += s[0]; dy += s[1] }
+        let kx = Math.max(minX, (b.w + hx * dx) / b.w), ky = Math.max(minY, (b.h + hy * dy) / b.h); if ((even || e.shiftKey !== whole) && hx && hy) kx = ky = Math.max(kx, ky, minX, minY)
         const ox = hx < 0 ? b.x + b.w * (1 - kx) : b.x, oy = hy < 0 ? b.y + b.h * (1 - ky) : b.y; now = {}
-        for (const o of movable) { const n: any = { x: ox + (o.x - b.x) * kx, y: oy + (o.y - b.y) * ky, w: o.w * kx, h: o.h * ky }; if (o.type === 'text') n.h = labelOf({ ...o, ...n }).height; now[o.id] = n }
-        this.#label = { text: `${Math.round(b.w * kx)} x ${Math.round(b.h * ky)}`, x: ox + (b.w * kx) / 2, y: oy + b.h * ky }
+        for (const o of movable) { const n: any = { x: ox + (o.x - b.x) * kx, y: oy + (o.y - b.y) * ky, w: o.w * kx, h: o.h * ky }; if (o.type === 'text') n.h = labelOf({ ...o, ...n }).height; now[o.id] = lean ? reboxed(o, n) : n }
+        const e2 = lean ? extent({ ...solo!, ...now[solo!.id] }, this.stage.get) : { x: ox, y: oy, w: b.w * kx, h: b.h * ky }
+        this.#label = { text: `${Math.round(b.w * kx)} x ${Math.round(b.h * ky)}`, x: e2.x + e2.w / 2, y: e2.y + e2.h }
         this.stage.shift(Object.entries(now)); if (performance.now() - this.#sent > 50) { this.#sent = performance.now(); this.s.step({ patch: now }) }
       },
-      up: () => { if (!far) return; for (const id in now) { const n = now[id], o = { ...this.stage.objs.get(id)!, ...n }; for (const k in n) n[k] = Math.round(n[k]); if (o.type === 'sticky') n.h = Math.max(n.h, labelOf(o as BoardObject).height) } this.s.step({ patch: now }); this.s.commit(); this.#release(ids) },
+      up: () => { if (!far) return; for (const id in now) { const n = now[id], o = { ...this.stage.objs.get(id)!, ...n } as BoardObject; if (o.type === 'sticky') Object.assign(n, taller(o, Math.max(o.h, labelOf(o).height))); for (const k in n) n[k] = Math.round(n[k]) } this.s.step({ patch: now }); this.s.commit(); this.#release(ids) },
       cancel: () => { if (!far) return; this.s.step({ patch: Object.fromEntries(movable.map(o => [o.id, { x: o.x, y: o.y, w: o.w, h: o.h }])) }); this.s.commit(); this.#release(ids) },
     }
+  }
+
+  /* ---------- turning ---------- */
+  /** Everything in the list turned about one point. A line goes along unless both its ends are held by something. */
+  #spun(list: BoardObject[], c: Pt, d: number): Patch {
+    const out: Patch = {}
+    for (const o of list) {
+      if (o.style?.locked || o.type === 'frame') continue
+      if (o.type === 'connector') { if (o.from && o.to) continue; const [x, y] = spin([o.x, o.y], c, d), [r, b] = spin([o.x + o.w, o.y + o.h], c, d); out[o.id] = { x, y, w: r - x, h: b - y }; continue }
+      const [x, y] = spin(centre(o), c, d), turn = round360(turnOf(o) + d); out[o.id] = list.length === 1 ? { turn } : { x: x - o.w / 2, y: y - o.h / 2, turn }
+    }
+    return out
+  }
+  #whole(p: Patch): Patch { for (const n of Object.values(p) as any[]) for (const k of ['x', 'y', 'w', 'h']) if (k in n) n[k] = Math.round(n[k]); return p }
+  #turning(list: BoardObject[], p: Pt): Drag {
+    const c = centre(this.box(list)!), was = list.length === 1 ? turnOf(list[0]) : 0, angle = (q: Pt) => (Math.atan2(q[1] - c[1], q[0] - c[0]) * 180) / Math.PI, from = angle(p); let now: Patch = {}, far = false
+    return {
+      cursor: this.#held('turn'),
+      move: (e, q) => {
+        if (!far) { if (Math.hypot(q[0] - p[0], q[1] - p[1]) * this.stage.cam.z < 2) return; far = true; this.dragging = true; this.stage.hold(list.map(o => o.id)) }
+        let to = was + angle(q) - from; const step = e.shiftKey ? 15 : 45, near = Math.round(to / step) * step; if (e.shiftKey || (!e.altKey && Math.abs(to - near) < 3)) to = near
+        now = this.#spun(list, c, to - was); this.stage.shift(Object.entries(now)); const b = this.box(this.picked())!; this.#label = { text: `${Math.round(round360(to)) % 360}°`, x: b.x + b.w / 2, y: b.y + b.h }
+        if (performance.now() - this.#sent > 50) { this.#sent = performance.now(); this.s.step({ patch: now }) }
+      },
+      up: () => { if (!far) return; this.s.step({ patch: this.#whole(now) }); this.#settle(Object.keys(now)); this.s.commit(); this.#release(list.map(o => o.id)) },
+      cancel: () => { if (!far) return; this.s.step({ patch: Object.fromEntries(list.filter(o => now[o.id]).map(o => [o.id, o.type === 'connector' ? { x: o.x, y: o.y, w: o.w, h: o.h } : { x: o.x, y: o.y, turn: o.turn ?? null }])) as Patch }); this.s.commit(); this.#release(list.map(o => o.id)) },
+    }
+  }
+  /** Turns the selection by so many degrees; without a number, everything in it stands upright again. */
+  rotate(d?: number) {
+    const l = this.picked().filter(o => o.type !== 'frame' && !o.style?.locked), b = this.box(l); if (!b || !this.s.canEdit || !l.some(shape)) return
+    this.stopEdit(); this.s.edit({ patch: d === undefined ? Object.fromEntries(l.filter(turnOf).map(o => [o.id, { turn: 0 }])) : this.#whole(this.#spun(l, centre(b), d)) })
   }
 
   /* ---------- connectors ---------- */
   /** The shape under the pointer, and which of its four anchors is meant. In the middle the best side is picked, and keeps being picked as shapes move. */
   #aim(p: Pt, not?: string): { id: string; side?: string } | null {
-    const m = 14 / this.stage.cam.z, o = this.stage.within({ x: p[0] - m, y: p[1] - m, w: 2 * m, h: 2 * m }).filter(o => joins(o) && o.id !== not && p[0] > o.x - m && p[0] < o.x + o.w + m && p[1] > o.y - m && p[1] < o.y + o.h + m).pop(); if (!o) return null
+    const m = 14 / this.stage.cam.z, o = this.stage.within({ x: p[0] - m, y: p[1] - m, w: 2 * m, h: 2 * m }).filter(o => { const [x, y] = upright(o, p); return joins(o) && o.id !== not && x > o.x - m && x < o.x + o.w + m && y > o.y - m && y < o.y + o.h + m }).pop(); if (!o) return null
     const side = SIDES.find(s => { const [x, y] = anchor(o, s); return Math.hypot(x - p[0], y - p[1]) < m }); return { id: o.id, side: side ?? 'auto' }
   }
   #wiring(p: Pt, given?: End, side?: (typeof SIDES)[number]): Drag {
@@ -411,8 +460,8 @@ export class Board {
   /** The next shape on that side, joined with a line: a flowchart grows without leaving the keyboard. */
   grow(id: string, side: (typeof SIDES)[number]) {
     const o = this.stage.get(id); if (!o || !joins(o) || !this.s.canEdit) return; this.stopEdit()
-    const [dx, dy] = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] }[side], gap = 90, b = { x: Math.round(o.x + dx * (o.w + gap)), y: Math.round(o.y + dy * (o.h + gap)), w: o.w, h: o.h }, type = o.type === 'image' || o.type === 'text' ? 'rect' : o.type
-    for (let i = 1; i < 60 && this.stage.within(b).some(x => shape(x) && overlaps(x, b)); i++) { const k = Math.ceil(i / 2) * (i % 2 ? 1 : -1); if (dx) b.y = Math.round(o.y + k * (o.h + 30)); else b.x = Math.round(o.x + k * (o.w + 30)) } // beside the ones already there
+    const [dx, dy] = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] }[side], gap = 90, e = extent(o, this.stage.get), [cx, cy] = centre(o), b = { x: Math.round(cx - o.w / 2 + dx * ((e.w + o.w) / 2 + gap)), y: Math.round(cy - o.h / 2 + dy * ((e.h + o.h) / 2 + gap)), w: o.w, h: o.h }, type = o.type === 'image' || o.type === 'text' ? 'rect' : o.type
+    for (let i = 1; i < 60 && this.stage.within(b).some(x => shape(x) && overlaps(extent(x, this.stage.get), b)); i++) { const k = Math.ceil(i / 2) * (i % 2 ? 1 : -1); if (dx) b.y = Math.round(o.y + k * (o.h + 30)); else b.x = Math.round(o.x + k * (o.w + 30)) } // beside the ones already there
     const { lineage, link, locked, ...style } = o.style ?? {}, n = this.s.create({ type, ...b, fill: type === o.type ? o.fill : 'white', ...(Object.keys(style).length && type === o.type ? { style } : {}), ...this.#in(centre(b)) })
     this.s.create({ type: 'connector', x: b.x, y: b.y, w: 0, h: 0, from: { id, side: 'auto' }, to: { id: n, side: 'auto' }, style: { arrow: 'end', route: this.kit.route } }); this.s.commit(); this.show({ x: b.x - 40, y: b.y - 40, w: b.w + 80, h: b.h + 80 }); this.begin(n)
   }
@@ -460,7 +509,7 @@ export class Board {
       up: () => {
         const at = b && b.w > 16 && b.h > 16 ? b : { x: p[0] - dw / 2, y: p[1] - dh / 2, w: dw, h: dh }, box = { x: Math.round(at.x), y: Math.round(at.y), w: Math.round(at.w), h: Math.round(at.h) }
         const id = this.s.create({ type, ...box, ...form, ...(type === 'frame' ? { text: 'Frame' } : this.#in(centre(box))) })
-        if (type === 'frame') this.s.step({ patch: Object.fromEntries(this.stage.within(box).filter(o => shape(o) && inside(o, box)).map(o => [o.id, { frame: id }])) })
+        if (type === 'frame') this.s.step({ patch: Object.fromEntries(this.stage.within(box).filter(o => shape(o) && inside(extent(o, this.stage.get), box)).map(o => [o.id, { frame: id }])) })
         this.s.commit(); this.sel = [id]; this.#used(); this.begin(id) // a new shape takes its text at once
       },
     }
@@ -471,14 +520,14 @@ export class Board {
   next(id: string) {
     const o = this.stage.get(id); this.stopEdit(); if (!o) return
     const g = 20, f = o.frame ? this.stage.get(o.frame) : undefined, left = f ? Math.min(...[...this.stage.objs.values()].filter(x => x.frame === f.id && x.type === 'sticky').map(x => x.x), o.x) : o.x, b = { x: o.x + o.w + g, y: o.y, w: SIZE.sticky[0], h: SIZE.sticky[1] }
-    for (let i = 0; i < 200; i++) { if (f && b.x + b.w > f.x + f.w) { b.x = left; b.y += Math.max(o.h, b.h) + g } if (!this.stage.within(b).some(x => shape(x) && overlaps(x, b))) break; b.x += b.w + g }
+    for (let i = 0; i < 200; i++) { if (f && b.x + b.w > f.x + f.w) { b.x = left; b.y += Math.max(o.h, b.h) + g } if (!this.stage.within(b).some(x => shape(x) && overlaps(extent(x, this.stage.get), b))) break; b.x += b.w + g }
     if (f && b.y + b.h + g > f.y + f.h) this.s.step({ patch: { [f.id]: { h: Math.round(b.y + b.h + g - f.y) } } })
     const n = this.s.create({ type: 'sticky', ...b, x: Math.round(b.x), y: Math.round(b.y), fill: o.type === 'sticky' ? o.fill : this.fill, ...(f ? { frame: f.id } : {}) }); this.begin(n, 'click'); if (!inside(b, this.stage.view())) this.travel({ z: this.stage.cam.z, x: b.x + b.w / 2 - this.stage.w / 2 / this.stage.cam.z, y: b.y + b.h / 2 - this.stage.h / 2 / this.stage.cam.z })
   }
   /** Lines of text become notes, in rows. */
   notes(lines: string[], at: Pt = this.middle()) {
     const n = lines.length, cols = Math.min(n, n <= 4 ? 4 : Math.ceil(Math.sqrt(n * 1.6))), [w, h] = SIZE.sticky, rows = Math.ceil(n / cols), W = cols * (w + 20) - 20, H = rows * (h + 20) - 20
-    const spot = freeSpot({ x: Math.round(at[0] - W / 2), y: Math.round(at[1] - H / 2), w: W, h: H }, this.objects().filter(o => o.type !== 'connector')), create: Record<string, ObjectJson> = {}
+    const spot = freeSpot({ x: Math.round(at[0] - W / 2), y: Math.round(at[1] - H / 2), w: W, h: H }, this.#solid()), create: Record<string, ObjectJson> = {}
     lines.forEach((t, i) => { const o: any = { type: 'sticky', x: spot.x + (i % cols) * (w + 20), y: spot.y + Math.floor(i / cols) * (h + 20), w, h, text: t.slice(0, LIMITS.text), fill: this.fill }; create[newId('o')] = o })
     this.s.edit({ create }); this.sel = Object.keys(create); this.reveal(this.sel, 0)
   }
@@ -486,39 +535,39 @@ export class Board {
   /** Spoken phrases go in a row of four, then the next row. */
   spoken(text: string, restart = false) {
     if (restart) this.#spoken = []
-    const start = this.#spoken.length ? this.stage.get(this.#spoken[0]) : undefined, i = this.#spoken.length, [w, h] = SIZE.sticky, m = this.middle(), base = start ?? freeSpot({ x: Math.round(m[0] - 2 * (w + 20)), y: Math.round(m[1] - h / 2), w: 4 * (w + 20), h }, this.objects().filter(o => o.type !== 'connector'))
+    const start = this.#spoken.length ? this.stage.get(this.#spoken[0]) : undefined, i = this.#spoken.length, [w, h] = SIZE.sticky, m = this.middle(), base = start ?? freeSpot({ x: Math.round(m[0] - 2 * (w + 20)), y: Math.round(m[1] - h / 2), w: 4 * (w + 20), h }, this.#solid())
     const x = base.x + (i % 4) * (w + 20), y = base.y + Math.floor(i / 4) * (h + 20), id = this.s.create({ type: 'sticky', x, y, w, h, text, fill: this.fill, ...this.#in([x + w / 2, y + h / 2]) }); this.s.commit(); this.#spoken.push(id)
   }
 
   /* ---------- typing ---------- */
-  #from: { text: string; h: number } | null = null
+  #from: { text: string; h: number; x: number; y: number } | null = null
   begin(id: string, by?: 'key' | 'click') {
     if (!this.s.canEdit) return
     if (this.editing && this.editing !== id) this.stopEdit()
     const o = this.s.object(id); if (!o || o.type === 'draw' || o.type === 'image') return
-    this.#fresh = by ? { id, by } : null; this.#from = { text: o.text, h: o.h }; this.sel = [id]; this.editing = this.stage.editing = id; this.stage.touch(id)
+    this.#fresh = by ? { id, by } : null; this.#from = { text: o.text, h: o.h, x: o.x, y: o.y }; this.sel = [id]; this.editing = this.stage.editing = id; this.stage.touch(id)
     flushSync() // the text box takes the very next key; without this the first letters would pick tools
   }
-  type(id: string, text: string) { const o = this.s.object(id); if (!o) return; const patch: any = { text: text.slice(0, LIMITS.text) }, n = { ...o, text: patch.text }; if (o.type === 'sticky' || o.type === 'text') { const h = labelOf(n).height; if (o.type === 'text' ? h !== o.h : h > o.h) patch.h = Math.ceil(h) } this.s.write({ patch: { [id]: patch } }) }
+  type(id: string, text: string) { const o = this.s.object(id); if (!o) return; const patch: any = { text: text.slice(0, LIMITS.text) }, n = { ...o, text: patch.text }; if (o.type === 'sticky' || o.type === 'text') { const h = labelOf(n).height; if (o.type === 'text' ? h !== o.h : h > o.h) Object.assign(patch, taller(o, Math.ceil(h))) } this.s.write({ patch: { [id]: patch } }) }
   stopEdit(discard = false) {
     const id = this.editing, was = this.#from, fresh = this.#fresh?.id === id; if (!id || !was) return
     this.editing = this.stage.editing = null; this.#from = null; this.#fresh = null; const o = this.s.object(id)
     if (o && fresh && !o.text.trim() && (o.type === 'text' || discard)) { this.s.step({ remove: [id] }); this.s.dropGesture(); this.sel = []; return }
-    if (o) { this.s.record({ by: this.me, created: [], patched: [{ id, k: 'text', before: was.text, after: o.text }, { id, k: 'h', before: was.h, after: o.h }].filter(p => p.before !== p.after), removed: {} }); this.stage.touch(id) }
+    if (o) { this.s.record({ by: this.me, created: [], patched: [{ id, k: 'text', before: was.text, after: o.text }, { id, k: 'h', before: was.h, after: o.h }, ...(turnOf(o) ? [{ id, k: 'x', before: was.x, after: o.x }, { id, k: 'y', before: was.y, after: o.y }] : [])].filter(p => p.before !== p.after), removed: {} }); this.stage.touch(id) }
     this.s.commit()
   }
 
   /* ---------- actions on the selection ---------- */
   remove(ids = this.sel) { if (!ids.length || !this.s.canEdit) return; const on = ids.filter(i => !this.stage.get(i)?.style?.locked); this.s.edit(removal(this.stage.objs.values(), this.stage.get, on)); this.sel = [] }
-  restyle(style: Partial<Style>) { this.s.edit({ patch: Object.fromEntries(this.picked().map(o => { const n: any = { ...o.style, ...style }; for (const k in n) if (n[k] == null) delete n[k]; const patch: any = { style: n }; if (o.type === 'text') patch.h = Math.ceil(labelOf({ ...o, style: n }).height); return [o.id, patch] })) }) }
+  restyle(style: Partial<Style>) { this.s.edit({ patch: Object.fromEntries(this.picked().map(o => { const n: any = { ...o.style, ...style }; for (const k in n) if (n[k] == null) delete n[k]; const patch: any = { style: n }; if (o.type === 'text') Object.assign(patch, taller(o, Math.ceil(labelOf({ ...o, style: n }).height))); return [o.id, patch] })) }) }
   #shift(moves: Map<string, Pt>) { const patch: Patch = {}; for (const [id, [dx, dy]] of moves) for (const o of this.#along([id])) if (!patch[o.id]) patch[o.id] = { x: Math.round(o.x + dx), y: Math.round(o.y + dy) }; return patch }
   align(how: 'left' | 'middle' | 'top' | 'row' | 'column') {
-    const l = this.picked().filter(o => o.type !== 'connector' && !o.style?.locked), b = boundsOf(l), m = new Map<string, Pt>(); if (!b || l.length < 2) return
+    const l = this.picked().filter(o => o.type !== 'connector' && !o.style?.locked).map(o => ({ id: o.id, ...boxOf(extent(o, this.stage.get)) })), b = boundsOf(l), m = new Map<string, Pt>(); if (!b || l.length < 2) return
     if (how === 'row' || how === 'column') { const k = how === 'row' ? 'x' : 'y', s = how === 'row' ? 'w' : 'h', a = [...l].sort((p, q) => p[k] - q[k]), gap = (b[s] - a.reduce((n, o) => n + o[s], 0)) / (a.length - 1); let at = b[k]; for (const o of a) { m.set(o.id, how === 'row' ? [at - o.x, 0] : [0, at - o.y]); at += o[s] + gap } }
     else for (const o of l) m.set(o.id, how === 'left' ? [b.x - o.x, 0] : how === 'top' ? [0, b.y - o.y] : [b.x + b.w / 2 - o.x - o.w / 2, 0])
     this.s.edit({ patch: this.#shift(m) })
   }
-  group() { const l = this.picked().filter(shape), b = boundsOf(l); if (!b) return; const id = this.s.create({ type: 'frame', x: Math.round(b.x - 24), y: Math.round(b.y - 24), w: Math.round(b.w + 48), h: Math.round(b.h + 48), text: 'Group' }); this.s.step({ patch: Object.fromEntries(l.map(o => [o.id, { frame: id }])) }); this.s.commit(); this.sel = [id]; this.begin(id) }
+  group() { const l = this.picked().filter(shape), b = this.box(l); if (!b) return; const id = this.s.create({ type: 'frame', x: Math.round(b.x - 24), y: Math.round(b.y - 24), w: Math.round(b.w + 48), h: Math.round(b.h + 48), text: 'Group' }); this.s.step({ patch: Object.fromEntries(l.map(o => [o.id, { frame: id }])) }); this.s.commit(); this.sel = [id]; this.begin(id) }
   stack(front: boolean) { const l = this.picked(); if (!l.length) return; const patch: Patch = {}; if (front) { let z = topZ(this.s.doc); for (const o of l.sort((a, b) => (a.z < b.z ? -1 : 1))) patch[o.id] = { z: (z = nextZ(z)) } } else { let all: { z: string }[] = this.objects(); for (const o of l.sort((a, b) => (a.z > b.z ? -1 : 1))) { const z = lowZ(all); patch[o.id] = { z }; all = [{ z }] } } this.s.edit({ patch }) }
   nudge(dx: number, dy: number) { if (!this.sel.length) return; this.s.step({ patch: this.#shift(new Map(this.sel.map(i => [i, [dx, dy] as Pt]))) }); clearTimeout(this.#nudge); this.#nudge = setTimeout(() => { this.#settle(this.#along(this.sel).map(o => o.id)); this.s.commit() }, 400) }
   selectAll() { this.sel = this.objects().filter(o => !o.style?.locked).map(o => o.id) }
@@ -602,6 +651,7 @@ export class Board {
     if (k === 'n') return go(() => { const v = this.stage.view(), p = this.#at; this.note(p && p[0] > v.x && p[0] < v.x + v.w && p[1] > v.y && p[1] < v.y + v.h ? p : this.middle(), 'key') })
     if (k === 'i') return go(() => this.pickFile(this.#at ?? undefined)); if (k === 'p' && e.shiftKey) return go(() => this.pick('marker'))
     const t = ({ v: 'select', p: 'pen', x: 'eraser', d: 'diamond', r: 'rect', o: 'ellipse', t: 'text', c: 'connector', f: 'frame' } as Record<string, Tool>)[k]; if (t) return go(() => this.pick(t))
+    if (this.sel.length && (k === '.' || k === ',')) return go(() => this.rotate(k === '.' ? 15 : -15))
     if (k === ']') return go(() => this.stack(true)); if (k === '[') return go(() => this.stack(false))
   }
 
@@ -611,24 +661,30 @@ export class Board {
   #live(c: CanvasRenderingContext2D) {
     const st = this.stage, z = st.cam.z, px = 1 / z, now = performance.now(), seen = st.view(); let busy = false
     const P = st.pal, rim = (o: Box, colour: string, w = 2, pad = 0, dash: number[] = []) => { c.strokeStyle = colour; c.lineWidth = w * px; c.setLineDash(dash.map(d => d * px)); roundBox(c, { x: o.x - pad * px, y: o.y - pad * px, w: o.w + 2 * pad * px, h: o.h + 2 * pad * px }, 2 * px); c.stroke(); c.setLineDash([]) }
-    const outline = (o: BoardObject, colour: string, w = 2, pad = 0, dash: number[] = []) => (o.type === 'connector' ? line(c, connectorPoints(o, st.get), colour, (w + 1) * px, dash.map(d => d * px)) : rim(o, colour, w, pad, dash))
+    const outline = (o: BoardObject, colour: string, w = 2, pad = 0, dash: number[] = []) => (o.type === 'connector' ? line(c, connectorPoints(o, st.get), colour, (w + 1) * px, dash.map(d => d * px)) : (c.save(), tilt(c, o), rim(o, colour, w, pad, dash), c.restore()))
     const tag = (text: string, x: number, y: number, bg: string, up = false) => { c.font = `600 ${11.5 * px}px ${SANS}`; const w = c.measureText(text).width + 12 * px, h = 19 * px, t = up ? y - h : y; c.fillStyle = bg; c.beginPath(); c.roundRect(x, t, w, h, 4 * px); c.fill(); c.fillStyle = inkOn(bg, P.ink); c.textAlign = 'left'; c.textBaseline = 'alphabetic'; c.fillText(text, x + 6 * px, t + 13.5 * px); return w }
     if (!this.#opened) { for (const [x, y, w, h, k] of this.s.details?.layout ?? []) { if (k === -2) continue; c.fillStyle = k === -1 ? P.white : P.mist; c.fillRect(x, y, w, h); if (k === -1) { c.strokeStyle = P.line; c.lineWidth = px; c.strokeRect(x, y, w, h) } } return false }
     for (const j of this.s.jobs) if (['queued', 'running', 'applying'].includes(j.status)) { for (const i of j.object_ids) { const o = st.get(i); if (o && overlaps(o, seen)) outline(o, P.cobalt, 1.5, 4, [5, 4]) } if (j.at && !j.object_ids.length) rim({ x: j.at.x - 240, y: j.at.y - 150, w: 480, h: 300 }, P['cobalt-mid'], 1.5, 0, [6, 5]) }
     if (this.place) { rim(this.place, P.cobalt, 1.5, 0, [6, 5]); c.fillStyle = P.slate; c.font = `400 ${14 * px}px ${SANS}`; c.textAlign = 'center'; c.fillText('The diagram will be placed here', this.place.x + this.place.w / 2, this.place.y + this.place.h / 2) }
     for (const [i, f] of this.#flash) { const o = st.get(i); if (!o || f.until < now) { this.#flash.delete(i); continue } outline(o, f.colour, 3, 4) }
-    if (this.s.phase !== 'live' && z > 0.25) for (const i of this.s.waiting.ids) { const o = st.get(i); if (!o || o.type === 'connector' || !overlaps(o, seen)) continue; const x = o.x + o.w - 11, y = o.y + 11; c.fillStyle = '#fff'; c.strokeStyle = P['canary-ink']; c.lineWidth = 1.5; c.beginPath(); c.arc(x, y, 6.5, 0, 7); c.fill(); c.stroke(); c.beginPath(); c.moveTo(x, y - 3.5); c.lineTo(x, y); c.lineTo(x + 2.5, y + 1.5); c.stroke() }
+    if (this.s.phase !== 'live' && z > 0.25) for (const i of this.s.waiting.ids) { const o = st.get(i); if (!o || o.type === 'connector' || !overlaps(o, seen)) continue; const [x, y] = leaning(o, [o.x + o.w - 11, o.y + 11]); c.fillStyle = '#fff'; c.strokeStyle = P['canary-ink']; c.lineWidth = 1.5; c.beginPath(); c.arc(x, y, 6.5, 0, 7); c.fill(); c.stroke(); c.beginPath(); c.moveTo(x, y - 3.5); c.lineTo(x, y); c.lineTo(x + 2.5, y + 1.5); c.stroke() }
     if (this.s.synced) for (const p of this.s.people) { const col = person(p.colour); if (p.editing) { const o = st.get(p.editing); if (o && overlaps(extent(o, st.get), seen)) { outline(o, col, 2); tag(`${first(p.name)} is typing`, extent(o, st.get).x, extent(o, st.get).y - 4 * px, col, true) } } else for (const i of p.selection ?? []) { const o = st.get(i); if (o && overlaps(extent(o, st.get), seen)) outline(o, col, 1, 2) } }
 
     const list = this.picked(), b = this.box(list)
-    for (const o of list) if (list.length < 200 || overlaps(o, seen)) outline(o, P.cobalt, list.length > 1 ? 1.5 : 2)
+    for (const o of list) if (list.length < 200 || overlaps(extent(o, st.get), seen)) outline(o, P.cobalt, list.length > 1 ? 1.5 : 2)
     if (b && !this.editing && this.s.canEdit && !this.#marquee) {
       if (list.length > 1) rim(b, P.cobalt, 1)
       const knob = (x: number, y: number) => { c.fillStyle = P.white; c.strokeStyle = P.cobalt; c.lineWidth = 1.5 * px; c.fillRect(x - 4 * px, y - 4 * px, 8 * px, 8 * px); c.strokeRect(x - 4 * px, y - 4 * px, 8 * px, 8 * px) }, ring = ([x, y]: Pt) => { c.fillStyle = P.white; c.strokeStyle = P.cobalt; c.lineWidth = 1.5 * px; c.beginPath(); c.arc(x, y, 4.5 * px, 0, 7); c.fill(); c.stroke() }
       if (list.length === 1 && list[0].type === 'connector') { const pts = connectorPoints(list[0], st.get); ring(pts[0]); ring(pts[pts.length - 1]) }
-      else if (!list.some(o => o.style?.locked) && !this.dragging) { for (const [hx, hy] of HANDLES) if (!(list.length === 1 && list[0].type === 'text' && hy) && (b.w * z > 40 || (hx && hy))) knob(b.x + ((hx + 1) / 2) * b.w, b.y + ((hy + 1) / 2) * b.h); if (list.length === 1 && joins(list[0]) && list[0].type !== 'text' && b.w * z > 40) for (const s of SIDES) ring(this.#dot(b, s)) }
+      else if (!list.some(o => o.style?.locked) && !this.dragging) {
+        const solo = list.length === 1 ? list[0] : null, h: Box = solo ?? b; c.save(); if (solo) tilt(c, solo)
+        for (const [hx, hy] of this.#corners(list)) if (h.w * z > 40 || (hx && hy)) knob(h.x + ((hx + 1) / 2) * h.w, h.y + ((hy + 1) / 2) * h.h)
+        if (solo && joins(solo) && solo.type !== 'text' && h.w * z > 40) for (const s of SIDES) ring(this.#dot(h, s))
+        if (list.some(shape) && !list.some(o => o.type === 'frame')) { const [x, y] = this.#knob(h); c.translate(x, y); if (solo) c.rotate((-turnOf(solo) * Math.PI) / 180); c.scale(px, px); c.fillStyle = P.white; c.strokeStyle = P.cobalt; c.lineWidth = 1.5; c.beginPath(); c.arc(0, 0, 9, 0, 7); c.fill(); c.stroke(); c.scale(0.55, 0.55); c.translate(-12, -12); c.lineWidth = 2.8; c.lineCap = c.lineJoin = 'round'; c.stroke(glyphPaths('turn')[0]) }
+        c.restore()
+      }
     }
-    if (this.#target) { const o = st.get(this.#target.id); if (o) { rim(o, P.cobalt, 1.5); for (const s of SIDES) { const [x, y] = anchor(o, s); c.fillStyle = this.#target.side === s ? P.cobalt : P.white; c.strokeStyle = P.cobalt; c.lineWidth = 1.5 * px; c.beginPath(); c.arc(x, y, 5 * px, 0, 7); c.fill(); c.stroke() } } }
+    if (this.#target) { const o = st.get(this.#target.id); if (o) { outline(o, P.cobalt, 1.5); for (const s of SIDES) { const [x, y] = anchor(o, s); c.fillStyle = this.#target.side === s ? P.cobalt : P.white; c.strokeStyle = P.cobalt; c.lineWidth = 1.5 * px; c.beginPath(); c.arc(x, y, 5 * px, 0, 7); c.fill(); c.stroke() } } }
     if (this.#wire) line(c, connectorPoints(this.#wire as BoardObject, st.get), P.cobalt, 2 * px, [3 * px, 4 * px])
     for (const r of [this.#marquee, this.#ghost]) if (r) { c.save(); c.globalAlpha = 0.09; c.fillStyle = P.cobalt; c.fillRect(r.x, r.y, r.w, r.h); c.restore(); rim(r, P.cobalt, 1.5, 0, r === this.#ghost ? [3, 3] : []) }
     c.strokeStyle = P.cobalt; c.lineWidth = px; c.setLineDash([4 * px, 3 * px]); for (const g of this.#guides) { c.beginPath(); g.x !== undefined ? (c.moveTo(g.x, g.a - 12 * px), c.lineTo(g.x, g.b + 12 * px)) : (c.moveTo(g.a - 12 * px, g.y!), c.lineTo(g.b + 12 * px, g.y!)); c.stroke() } c.setLineDash([])
@@ -666,6 +722,9 @@ export class Board {
   }
   #fade: any
 }
+/** The arrows of a resize handle, turned with its object. */
+const resizer = (hx: number, hy: number, lean = 0) => ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][(((Math.round(((Math.atan2(hy, hx) * 180) / Math.PI + lean) / 45) % 4) + 4) % 4)]
+const boxOf = ({ x, y, w, h }: Box): Box => ({ x, y, w, h })
 /** People keep their own colour whatever the board looks like. */
 const person = (c: string) => FIXED[c] ?? FIXED.slate
 /** Below and to the right of the tool, wherever its working end is. */

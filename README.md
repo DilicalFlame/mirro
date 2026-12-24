@@ -8,6 +8,7 @@ A shared whiteboard for retros, brainstorms and system design. Everyone edits at
 - Notes in eight colours, nine shapes, connectors, frames, pictures (paste, drop or pick) and stamps. `Ctrl` and an arrow key grows a flowchart.
 - Everybody sees each other's cursor as the tool in hand, strokes while they are drawn, and what someone writes beside their cursor (`/`).
 - Five themes, four backgrounds and a hand-drawn look belong to the board. Light or dark belongs to each person.
+- Turn anything with the round handle at its lower left corner. It catches at every 45 degrees, and Shift gives steps of 15.
 - Vote on what is there: 1, 3 or 5 votes each, secret until somebody shows the results. Commenters can vote too.
 - Drop or paste an Excalidraw drawing and it becomes objects you can edit.
 - Present frame by frame, run a timer, and right-click for the rest. Press `?` for every shortcut.
@@ -96,7 +97,7 @@ KILL="docker compose stop sync-1" BASE=http://localhost pnpm test:storm    # and
 - Voice notes use the browser's own speech recognition, so they are missing where a browser has none, and some browsers send the audio to their vendor.
 - PDFs use Helvetica. Lines with emoji or other scripts go in as pictures, so they cannot be selected.
 - Pictures need a connection to be added: up to 5 MB each and 300 a board, kept in Postgres. An older version in the history is shown in the board's present look.
-- Excalidraw drawings arrive upright, and their colours become the nearest ones here.
+- In drawings from Excalidraw, the colours become the nearest ones here.
 - Across a workspace, search matches board titles. The text of notes is searched inside an open board.
 
 ## Where it differs from the specification

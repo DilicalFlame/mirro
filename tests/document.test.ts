@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import * as Y from 'yjs'
 import { FILLS, GRIDS, PALETTE, PLAIN, SHAPES, STROKES, THEMES, contrast, inkOn, paletteOf, type BoardObject, type ThemeId } from '@mirro/contracts'
-import { anchor, apply, applyRun, boundsOf, clusterLayout, combine, complete, connectorPoints, difference, docFrom, flipRun, fromExcalidraw, guess, inkBox, inkPoints, insideOutline, listObjects, lookOf, objectsOf, outline, overlaps, removal, revert, template, toSvg, valid } from '@mirro/board'
+import { upright, reboxed, leaning, extent, anchor, apply, applyRun, boundsOf, clusterLayout, combine, complete, connectorPoints, difference, docFrom, flipRun, fromExcalidraw, guess, inkBox, inkPoints, insideOutline, listObjects, lookOf, objectsOf, outline, overlaps, removal, revert, template, toSvg, valid } from '@mirro/board'
 
 const sync = (...ds: Y.Doc[]) => { for (let i = 0; i < 2; i++) for (const a of ds) for (const b of ds) if (a !== b) Y.applyUpdate(b, Y.encodeStateAsUpdate(a, Y.encodeStateVector(b))) }
 const get = (d: Y.Doc, id: string) => listObjects(d).find(o => o.id === id)
@@ -127,12 +127,21 @@ test('both looks export every kind of object, the same way each time', () => {
   for (const hand of [false, true]) for (const theme of ['paper', 'chalk'] as const) { const svg = () => toSvg(list, { look: { ...PLAIN, theme, hand }, image: () => 'data:image/png;base64,AA==' }); expect(svg()).toBe(svg()); expect(svg()).not.toMatch(/NaN|undefined|Infinity/) }
 })
 
+test('a turned object is measured, joined and resized as it is seen', () => {
+  const o = { x: 0, y: 0, w: 200, h: 100, type: 'rect' as const, turn: 90 }, near = (a: number[], b: number[]) => a.forEach((n, i) => expect(n).toBeCloseTo(b[i], 4)), get = (i: string) => (i === 'a' ? o : { x: 400, y: 0, w: 100, h: 100 }) as any
+  const e = extent(o as any, get); near([e.x, e.y, e.w, e.h], [50, -50, 100, 200]); expect(extent({ ...o, type: 'frame' } as any, get)).toMatchObject({ w: 200, h: 100 })
+  near(anchor(o, 'n'), [100, -50]); near(anchor(o, 'e'), [150, 50]); near(connectorPoints({ x: 0, y: 0, w: 0, h: 0, from: { id: 'a' }, to: { id: 'b' } }, get)[0], [150, 50])
+  for (const turn of [0, 30, 200, -75]) { const a = { ...o, turn }, b = { ...a, ...reboxed(a, { x: 0, y: 0, w: 320, h: 170 }) }; near(leaning(b, [b.x, b.y]), leaning(a, [0, 0])); near(upright(a, leaning(a, [3, 7])), [3, 7]) } // the corner that was not pulled stays
+  const whole = { id: 'a', text: 'Hi', fill: 'mint', z: 'a0', ...o }; for (const [turn, ok] of [[45.5, true], [undefined, true], [361, false], [NaN, false], ['9', false]]) expect(valid({ ...whole, turn }), String(turn)).toBe(ok)
+  expect(toSvg([{ ...whole, turn: 30 } as any])).toContain('<g transform="rotate(30 100 50)">'); expect(toSvg([{ ...whole, turn: undefined } as any])).not.toContain('rotate')
+})
+
 test('an Excalidraw file becomes objects of ours, and other files are refused', () => {
   const base = { x: 0, y: 0, width: 100, height: 60, strokeColor: '#1e1e1e', backgroundColor: 'transparent', strokeWidth: 2, roughness: 1, angle: 0 }, file = { type: 'excalidraw', elements: [
     { ...base, id: 'a', type: 'rectangle', backgroundColor: '#b2f2bb', strokeColor: '#e03131' }, { ...base, id: 't', type: 'text', containerId: 'a', text: 'Start' }, { ...base, id: 'b', type: 'diamond', x: 300, angle: 1 },
     { ...base, id: 'c', type: 'arrow', points: [[100, 30], [300, 30]], startBinding: { elementId: 'a' }, endBinding: { elementId: 'b' }, endArrowhead: 'arrow' }, { ...base, id: 'd', type: 'freedraw', points: [[0, 0], [20, 30], [50, 10]] },
     { ...base, id: 'e', type: 'text', text: 'Alone', fontSize: 28, link: 'javascript:alert(1)' }, { ...base, id: 'f', type: 'image', fileId: 'p' }, { ...base, id: 'g', type: 'rectangle', isDeleted: true }, { id: 'h', type: 'rectangle', x: 'no', width: null }, null, 7], files: { p: { dataURL: 'data:image/png;base64,AA==' } } }
-  const r = fromExcalidraw(JSON.stringify(file))!, by = Object.fromEntries(r.objects.map(o => [o.id, o])); expect(Object.keys(by)).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'h']); expect(r).toMatchObject({ turned: 1, hand: true })
+  const r = fromExcalidraw(JSON.stringify(file))!, by = Object.fromEntries(r.objects.map(o => [o.id, o])); expect(Object.keys(by)).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'h']); expect(r.hand).toBe(true); expect(by.b.turn).toBeCloseTo(57.3)
   expect(by.a).toMatchObject({ type: 'rect', text: 'Start', fill: 'mint', style: { stroke: 'red' } }); expect(by.b.style).toEqual({ shape: 'diamond' }); expect(by.c).toMatchObject({ type: 'connector', from: { id: 'a' }, to: { id: 'b' }, style: { arrow: 'end', route: 'straight' } }); expect(by.e.style).toEqual({ size: 28, align: 'left' }); expect(by.f.file).toBe('p')
   const fill = (backgroundColor: string) => fromExcalidraw(JSON.stringify({ type: 'excalidraw/clipboard', elements: [{ ...base, id: 'a', type: 'ellipse', backgroundColor }] }))!.objects[0].fill; expect(['#a5d8ff', '#ffec99', '#ffc9c9', '#b2f2bb', '#d0bfff', '#e9ecef', '#fff', 'transparent'].map(fill)).toEqual(['cobalt-soft', 'canary', 'rose', 'mint', 'lilac', 'mist', 'white', 'none'])
   for (const { file, ...o } of r.objects) expect(valid({ ...complete({ ...o, ...(file ? { src: 'f_' + 'a'.repeat(32) } : {}) }, 'me', 'a0'), id: o.id }), o.id).toBe(true)

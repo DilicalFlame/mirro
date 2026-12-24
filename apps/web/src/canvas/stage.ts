@@ -1,5 +1,5 @@
 import RBush from 'rbush'
-import { HAND, arrowHead, byZ, connectorPoints, distanceToLine, edgeOf, extent, fit, inkPath, inkPoints, insideOutline, lineWidth, middle, outline, rough, shapePath, strokeOf, type Box, type Label, type Pt } from '@mirro/board'
+import { HAND, arrowHead, byZ, centre, connectorPoints, distanceToLine, edgeOf, extent, fit, inkPath, inkPoints, insideOutline, lineWidth, middle, outline, rough, shapePath, strokeOf, turnOf, upright, type Box, type Label, type Pt } from '@mirro/board'
 import { PLAIN, inkOn, paletteOf, type BoardObject, type Look } from '@mirro/contracts'
 
 /* The document is the truth. This is a cache shaped for drawing: plain objects, a spatial index, and two canvases. */
@@ -85,8 +85,9 @@ export class Stage {
   bounds(): Box | null { if (!this.#items.size) return null; const d = (this.#tree as any).data; return { x: d.minX, y: d.minY, w: d.maxX - d.minX, h: d.maxY - d.minY } }
   /** Asks the index first, then checks exact geometry from the top object down. */
   hit(x: number, y: number, skip?: Set<string>): BoardObject | null {
-    const m = 6 / this.cam.z, list = this.within({ x: x - m, y: y - m, w: 2 * m, h: 2 * m }).filter(o => !skip?.has(o.id)).sort(order).reverse()
+    const m = 6 / this.cam.z, list = this.within({ x: x - m, y: y - m, w: 2 * m, h: 2 * m }).filter(o => !skip?.has(o.id)).sort(order).reverse(), at: Pt = [x, y]
     for (const o of list) {
+      const [x, y] = upright(o, at)
       if (o.type === 'connector') { if (distanceToLine(connectorPoints(o, this.get), x, y) <= m || (o.text && near(middle(connectorPoints(o, this.get)), x, y, measure(o.text, 13) / 2 + 6, 11))) return o; continue }
       if (o.type === 'frame') { if (onTitle(o, x, y) || (!o.style?.locked && x >= o.x - m && x <= o.x + o.w + m && y >= o.y - m && y <= o.y + o.h + m)) return o; continue }
       if (o.type === 'draw') { if (distanceToLine(inkPoints(o), x, y) <= Math.max(m, lineWidth(o) / 2)) return o; continue }
@@ -153,7 +154,8 @@ export class Stage {
     t.lines.forEach((s, i) => c.fillText(s, x, top + i * t.line + t.size * 1.02)); c.restore()
   }
   draw(c: CanvasRenderingContext2D, o: BoardObject) {
-    if (this.faint.has(o.id)) { c.save(); c.globalAlpha = 0.25; this.#draw(c, o); c.restore() } else this.#draw(c, o)
+    const faint = this.faint.has(o.id); if (!faint && !turnOf(o)) return this.#draw(c, o)
+    c.save(); if (faint) c.globalAlpha = 0.25; tilt(c, o); this.#draw(c, o); c.restore()
   }
   #draw(c: CanvasRenderingContext2D, o: BoardObject) {
     const z = this.cam.z, P = this.pal, fill = P[o.fill], hand = this.look.hand, lw = lineWidth(o), dash = o.style?.dash ? [3.5 * lw, 2.5 * lw] : []
@@ -188,6 +190,8 @@ export class Stage {
     if (o.style?.link && z >= 0.3) { c.strokeStyle = P.cobalt; c.lineWidth = 1.8; c.setLineDash([]); const x = o.x + o.w - 20, y = o.y + o.h - 14; c.beginPath(); c.moveTo(x, y + 4); c.lineTo(x + 9, y - 5); c.moveTo(x + 3, y - 5); c.lineTo(x + 9, y - 5); c.lineTo(x + 9, y + 1); c.stroke() }
   }
 }
+/** From here on, everything is drawn as the object stands. */
+export function tilt(c: CanvasRenderingContext2D, o: BoardObject) { const t = turnOf(o); if (!t) return; const [x, y] = centre(o); c.translate(x, y); c.rotate((t * Math.PI) / 180); c.translate(-x, -y) }
 export const order = (a: BoardObject, b: BoardObject) => Number(b.type === 'frame') - Number(a.type === 'frame') || byZ(a, b)
 export const onTitle = (o: Box, x: number, y: number) => y < o.y && y > o.y - 30 && x > o.x - 4 && x < o.x + Math.min(o.w, 320)
 const near = ([a, b]: Pt, x: number, y: number, w: number, h: number) => Math.abs(a - x) < w && Math.abs(b - y) < h

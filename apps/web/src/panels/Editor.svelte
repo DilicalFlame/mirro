@@ -2,7 +2,7 @@
   import { onMount } from 'svelte'
   import * as Y from 'yjs'
   import type { Board } from '../canvas/board.svelte.ts'
-  import { HAND, connectorPoints, middle, objectsOf, strokeOf } from '@mirro/board'
+  import { HAND, connectorPoints, middle, objectsOf, strokeOf, turnOf } from '@mirro/board'
   import { LIMITS, inkOn } from '@mirro/contracts'
   import { labelOf, measure } from '../canvas/stage.ts'
   import type { Session } from '../sync/session.svelte.ts'
@@ -21,7 +21,7 @@
     if (o.type === 'frame') return at(o.x - 2, o.y - 31, Math.max(180, o.w), 28, 16, `line-height:${28 * z}px;font-weight:600;color:${P.slate};background:${P.canvas}`)
     if (o.type === 'connector') { const [x, y] = middle(connectorPoints(o, b.stage.get)), w = Math.max(90, measure(o.text, 13) + 26); return at(x - w / 2, y - 13, w, 26, 13, `line-height:${26 * z}px;text-align:center;color:${P.ink};background:${P.canvas};outline:1px solid var(--cobalt)`) }
     const t = labelOf(o), top = o.type === 'text' ? t.pad : Math.max(0, t.dy + (o.h - t.lines.length * t.line) / 2)
-    return at(o.x, o.y, o.w, o.h, t.size, `line-height:${t.line * z}px;padding:${top * z}px ${t.pad * z}px 0;text-align:${t.align};font-weight:${t.bold ? 600 : 400};color:${o.type === 'text' ? P[strokeOf(o)] : inkOn(P[o.fill], P.ink)}`)
+    return at(o.x, o.y, o.w, o.h, t.size, `line-height:${t.line * z}px;padding:${top * z}px ${t.pad * z}px 0;text-align:${t.align};font-weight:${t.bold ? 600 : 400};rotate:${turnOf(o)}deg;color:${o.type === 'text' ? P[strokeOf(o)] : inkOn(P[o.fill], P.ink)}`)
   })
   onMount(() => { if (el) { el.value = o?.text ?? ''; el.focus({ preventScroll: true }); el.setSelectionRange(el.value.length, el.value.length); if (o?.type === 'frame') el.select() } return () => um?.destroy() })
   // letters typed by someone else arrive around the caret, which keeps its place

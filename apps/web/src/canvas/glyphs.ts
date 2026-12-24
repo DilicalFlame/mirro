@@ -23,6 +23,7 @@ export const GLYPHS: Record<string, Glyph> = {
   image: { d: 'M4.500 4h15A1.500 1.500 0 0 1 21 5.500v13a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 18.500v-13A1.500 1.500 0 0 1 4.500 4z', at: [12, 12], more: 'M4.500 17l4.500-5 3.500 4 2.500-2.500 4.500 4M15.500 8.500h.1' },
   stamp: { d: 'M12 2.500a9.500 9.500 0 1 0 .01 0z', at: [12, 12], more: 'M8.500 9.500h.1M15.500 9.500h.1M7.800 14c1 1.700 2.500 2.500 4.200 2.500s3.200-.8 4.200-2.500' },
   comment: { d: 'M5.500 3h14a2 2 0 0 1 2 2v9.500a2 2 0 0 1-2 2h-10l-6 5V5a2 2 0 0 1 2-2z', at: [3.5, 21.5], more: 'M8 8h9M8 11.500h6' },
+  turn: { d: 'M19.500 12a7.500 7.500 0 1 1-2.200-5.300M17.800 2.500v4.500h-4.500', at: [12, 12], line: true },
   voice: { d: 'M12 2.500a3.300 3.300 0 0 1 3.300 3.300v5.400a3.300 3.300 0 0 1-6.600 0V5.800A3.300 3.300 0 0 1 12 2.500zM5.500 11h1.900a4.600 4.600 0 0 0 9.200 0h1.900a6.500 6.500 0 0 1-5.500 6.400V21h-2v-3.600A6.500 6.500 0 0 1 5.500 11z', at: [12, 12] },
   rect: { d: 'M5.500 4h13A1.500 1.500 0 0 1 20 5.500v13a1.500 1.500 0 0 1-1.500 1.500h-13A1.500 1.500 0 0 1 4 18.500v-13A1.500 1.500 0 0 1 5.500 4z', at: [4, 4] },
   ellipse: { d: 'M12 4.500a9.500 7.500 0 1 0 .01 0z', at: [2.5, 4.5] },
@@ -42,7 +43,7 @@ export function pointer(name: string, colour: string, rim: string) {
   const k = name + colour + rim; let c = made.get(k); if (c) return c
   const g = GLYPHS[name]
   if (!g) c = STAMPS.includes(name) ? svg(`<text x="16" y="25" font-size="25" text-anchor="middle">${name}</text>`, 32) + ' 16 16, pointer' : 'crosshair'
-  else if (['pen', 'marker', 'eraser', 'comment', 'laser'].includes(name)) c = svg(`<g transform="translate(3 3)">${draw(g, colour, rim)}</g>`, 30) + ` ${Math.round(g.at[0] + 3)} ${Math.round(g.at[1] + 3)}, crosshair`
+  else if (['pen', 'marker', 'eraser', 'comment', 'laser', 'turn'].includes(name)) c = svg(`<g transform="translate(3 3)">${draw(g, colour, rim)}</g>`, 30) + ` ${Math.round(g.at[0] + 3)} ${Math.round(g.at[1] + 3)}, crosshair`
   else c = svg(`<path d="M9 2v14M2 9h14" stroke="${rim}" stroke-width="4"/><path d="M9 2v14M2 9h14" stroke="${colour}" stroke-width="1.500"/><g transform="translate(14 14) scale(.68)">${draw(g, colour, rim)}</g>`, 32) + ' 9 9, crosshair'
   made.set(k, c); return c
 }
