@@ -11,7 +11,7 @@ A shared whiteboard for retros, brainstorms and system design. Everyone edits at
 - Turn anything with the round handle at its lower left corner. It catches at every 45 degrees, and Shift gives steps of 15.
 - Vote on what is there: 1, 3 or 5 votes each, secret until somebody shows the results. Commenters can vote too.
 - Make tables (`Shift T`) or paste cells from a spreadsheet. Several people can fill in a table, add rows and move columns at the same time.
-- Put web pages on the board (`W`, or paste a link): YouTube, Figma, Google Docs and most others. Nothing is loaded from another site until somebody opens the page. A site that refuses to be shown inside another one, such as Google's search page, is a card that opens in a new tab.
+- Put web pages on the board (`W`, or paste a link): YouTube, Figma, Google Docs and most others. Nothing is loaded from another site until somebody opens the page. A card shows the page's own name and picture. A site that refuses to be shown inside another one opens in a tab, or in its own window that the card mirrors live for you; keep a picture of it and everyone sees that.
 - Speak, and each idea becomes a note. A recording can stay on the board as a voice note that everybody can play.
 - Keep things together in groups (`Ctrl G`), line them up, space them out or tidy them into a grid, mirror them and make them fainter.
 - Paste a Mermaid flowchart and it is drawn with shapes and lines you can edit.

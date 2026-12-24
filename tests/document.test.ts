@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { framed, isPublic, mayFrame } from '../apps/api/frame.ts'
+import { about, framed, isPublic, mayFrame } from '../apps/api/frame.ts'
 import { FILLS, GRIDS, PALETTE, PLAIN, SHAPES, STROKES, THEMES, contrast, inkOn, paletteOf, type BoardObject, type ThemeId } from '@mirro/contracts'
 import { fromExcalidraw as excali, fromMermaid, mirrored, address, addLine, cellAt, fitRows, fromSheet, gridOf, moveLine, removeLine, roughly, siteOf, sizeLine, wordsOf, upright, reboxed, leaning, extent, anchor, apply, applyRun, boundsOf, clusterLayout, combine, complete, connectorPoints, difference, docFrom, flipRun, fromExcalidraw, guess, inkBox, inkPoints, insideOutline, listObjects, lookOf, objectsOf, outline, overlaps, removal, revert, template, toSvg, valid } from '@mirro/board'
 
@@ -189,6 +189,18 @@ test('web pages: who allows being shown, and no question ever goes into our own 
   for (const ip of ['127.0.0.1', '10.1.2.3', '172.20.0.5', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '255.255.255.255', '::1', '::', 'fe80::1', 'fd00::1', '::ffff:127.0.0.1', '::ffff:8.8.8.8', '64:ff9b::7f00:1', '2002:7f00:1::', '2001:0:1::1', 'x']) expect(isPublic(ip), ip).toBe(false)
   for (const ip of ['8.8.8.8', '172.32.0.1', '2606:4700::1111']) expect(isPublic(ip), ip).toBe(true)
   let hits = 0; const { createServer } = await import('node:net'), s = createServer(c => { hits++; c.destroy() }); await new Promise<void>(r => s.on('error', () => r()).listen(443, '127.0.0.1', r)); try { for (const u of ['https://127.0.0.1/', 'https://localhost/', 'https://2130706433/', 'https://[::ffff:127.0.0.1]/']) expect(await framed(u, own), u).toBe(true); expect(hits).toBe(0) } finally { s.close() }
+})
+test('what a page says of itself, and a card that shows it', () => {
+  const p = about(`<html><head><title>Plain &amp; simple</title><meta content='Shop &#39;24 &#x2014; news' property="og:title"><META property=og:image content="/pic.jpg?a=1&amp;b=2"><link rel="apple-touch-icon" href="http://cdn.test/i.png"><meta itemprop="image" content="javascript:alert(1)"></head>`, 'https://shop.test/x/y')
+  expect(p.title).toBe("Shop '24 \u2014 news"); expect(p.pictures.slice(0, 1)).toEqual(['https://shop.test/pic.jpg?a=1&b=2']); expect(p.pictures).toContain('https://cdn.test/i.png'); expect(about('<title>\n Just  this </title>', 'https://a.test')).toEqual({ title: 'Just this', pictures: [] })
+  const at = performance.now(); about('<meta '.repeat(100_000), 'https://a.test'); about('<title '.repeat(80_000), 'https://a.test'); expect(performance.now() - at).toBeLessThan(2000)
+  const src = 'f_' + 'a'.repeat(32), e = (src?: string) => ({ ...complete({ type: 'embed', x: 0, y: 0, src, style: { link: 'https://a.test/' } }, 'x', 'a0'), id: 'e' }) as BoardObject; expect(valid(e(src))).toBe(true); expect(valid(e())).toBe(true); expect(valid(e('https://evil.test/x.png'))).toBe(false)
+  expect(toSvg([e(src)], { image: () => 'data:pic' })).toContain('href="data:pic"'); expect(toSvg([e(src)])).not.toContain('<image')
+  const g = (u: string) => siteOf(u).src; expect(g('https://www.google.com/')).toBe('https://www.google.com/webhp?igu=1'); expect(g('https://google.co.in/search?q=a+b')).toBe('https://google.co.in/search?q=a+b&igu=1'); expect(siteOf('https://google.com').ask).toBe(true); for (const no of ['https://google.com.evil.test/', 'https://maps.google.com/', 'https://google.com/maps']) expect(g(no), no).not.toContain('igu')
+})
+test('a voice note: sound only with its file, and drawn with its length and caption', () => {
+  const v = (j: object) => ({ ...complete({ type: 'audio', x: 0, y: 0, src: 'f_' + 'b'.repeat(32), pts: [0, 5000, 10000, 200], style: { secs: 65 }, text: 'Why we wait', ...j } as any, 'x', 'a0'), id: 'v' }) as BoardObject
+  expect(valid(v({}))).toBe(true); for (const bad of [{ src: undefined }, { src: 'https://a.test/x.webm' }, { pts: [1, -2, 3, 4] }]) expect(valid(v(bad)), JSON.stringify(bad)).toBe(false); const svg = toSvg([v({})]); expect(svg).toContain('1:05'); expect(svg).toContain('Why we wait')
 })
 test('a mirror: twice is as before, words stay, and lines keep to their sides', () => {
   const o = (id: string, j: object) => ({ ...complete({ type: 'rect', x: 0, y: 0, ...j } as any, 'x', 'a0'), id }) as BoardObject, l = [o('a', { x: 0, y: 0, w: 100, h: 50, turn: 30, text: 'A' }), o('b', { x: 300, y: 100, w: 80, h: 80 }), o('d', { type: 'draw', x: 50, y: 200, w: 100, h: 100, pts: [0, 0, 10000, 2500] }), o('i', { type: 'image', x: 200, y: 300, w: 90, h: 60, src: 'f_' + '0'.repeat(32) }), o('l', { type: 'connector', x: 10, y: 20, w: 70, h: -30 }), o('c', { type: 'connector', from: { id: 'a', side: 'e' }, to: { id: 'b', side: 'n' } })]

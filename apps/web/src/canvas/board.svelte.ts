@@ -639,7 +639,36 @@ export class Board {
   embed(text: string, at?: Pt) {
     const link = address(text); if (!link || !this.s.canEdit) return false
     const { w, h, src } = siteOf(link, location.origin), p = at ?? this.middle(), spot = freeSpot({ x: Math.round(p[0] - w / 2), y: Math.round(p[1] - h / 2), w, h }, this.#solid())
-    const id = this.s.create({ type: 'embed', ...spot, style: { link }, ...this.#in(centre(spot)) }); this.s.commit(); this.pick('select'); this.sel = [id]; if (src) void this.allows(link).then(ok => { if (ok) this.live = [...this.live, id] }); this.show(spot); return true
+    const id = this.s.create({ type: 'embed', ...spot, style: { link }, ...this.#in(centre(spot)) }); this.s.commit(); this.pick('select'); this.sel = [id]; if (src) void this.allows(link).then(ok => { if (ok) this.live = [...this.live, id] }); this.show(spot); void this.preview(id); return true
+  }
+  /** The page's name and picture, for everybody. Not an entry in undo: it belongs to adding the page. */
+  async preview(id: string) {
+    const link = this.stage.get(id)?.style?.link; if (!link) return false
+    const r = await api<{ title: string; src?: string }>('POST', `/boards/${this.s.id}/preview`, { url: link }).catch(() => null), o = this.stage.get(id); if (!r || !o || o.style?.link !== link) return false
+    const now = { ...(r.title && !o.text ? { text: r.title } : {}), ...(r.src ? { src: r.src } : {}) }; if (Object.keys(now).length) this.s.write({ patch: { [id]: now } }); return !!r.src
+  }
+  /** Another address is another page: its name and picture go, and its own come. */
+  readdress(id: string, link: string) { const o = this.stage.get(id); if (!o || o.style?.link === link) return; this.shut(id); if (this.mirror?.id === id) this.endMirror(); this.s.edit({ patch: { [id]: { text: '', src: undefined, style: { ...o.style, link } } } }); void this.preview(id) }
+
+  /** A site that refuses to be shown here still opens in a window of its own, and the card can show that window. */
+  mirror = $state.raw<{ id: string; stream: MediaStream | null } | null>(null)
+  canMirror = !!navigator.mediaDevices?.getDisplayMedia
+  startMirror(id: string) { const link = this.stage.get(id)?.style?.link; if (!link) return; this.endMirror(); open(link, '_blank', 'popup,noopener,noreferrer,width=1200,height=760'); this.mirror = { id, stream: null } }
+  /** The browser asks which window; nothing is seen before the person has chosen. */
+  async chooseWindow() {
+    const id = this.mirror?.id; if (!id) return
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: { displaySurface: 'window' }, audio: false, selfBrowserSurface: 'exclude', monitorTypeSurfaces: 'exclude' } as DisplayMediaStreamOptions)
+      if (this.mirror?.id !== id) { stream.getTracks().forEach(t => t.stop()); return } // cancelled meanwhile
+      stream.getVideoTracks()[0].onended = () => { if (this.mirror?.stream === stream) this.endMirror() }; this.mirror = { id, stream }
+    } catch (e) { if ((e as DOMException).name !== 'NotAllowedError') toasts.fail(e) } // closing the browser's question is an answer too
+  }
+  endMirror() { this.mirror?.stream?.getTracks().forEach(t => t.stop()); this.mirror = null }
+  /** What the card shows now becomes its picture, for everybody. */
+  async keepPicture(v: HTMLVideoElement) {
+    const id = this.mirror?.id, k = Math.min(1, 1600 / Math.max(v.videoWidth, v.videoHeight)), c = document.createElement('canvas'); if (!id || !v.videoWidth) return
+    c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k); c.getContext('2d')!.drawImage(v, 0, 0, c.width, c.height)
+    try { const data = await new Promise<Blob | null>(r => c.toBlob(r, 'image/webp', 0.86)); if (!data) return; const src = await this.upload(data); this.s.edit({ patch: { [id]: { src } } }); toasts.show('Everyone on this board now sees this picture') } catch (e) { toasts.fail(e) }
   }
   /** Opens a page where it lies, and hands it the pointer. One that cannot be shown here opens in a tab. */
   async use(id: string) {
@@ -653,7 +682,7 @@ export class Board {
   /** Asks our server, because a browser does not tell a page why a frame stayed empty. */
   allows(link: string): Promise<boolean> {
     const { src, ask } = siteOf(link, location.origin); if (!src || !ask) return Promise.resolve(!!src)
-    let p = this.#asked.get(link); if (!p) { p = api('GET', '/frame?url=' + encodeURIComponent(link)).then(r => { if (!r.ok) this.refused = new Set([...this.refused, link]); return r.ok }, () => { this.#asked.delete(link); return true }); this.#asked.set(link, p) }
+    let p = this.#asked.get(link); if (!p) { p = api('GET', '/frame?url=' + encodeURIComponent(src)).then(r => { if (!r.ok) this.refused = new Set([...this.refused, link]); return r.ok }, () => { this.#asked.delete(link); return true }); this.#asked.set(link, p) }
     return p
   }
   shut(id: string) { this.live = this.live.filter(i => i !== id); this.using = null }

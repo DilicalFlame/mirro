@@ -241,6 +241,15 @@ test('asking whether a page can be shown: signed in, and only for web addresses'
   const s = await evalSession(), ask = (t: string | null, u: string) => call(t, 'GET', '/api/frame?url=' + encodeURIComponent(u)); expect((await ask(null, 'https://a.test')).status).toBe(401); expect((await ask(s.viewer_token, 'javascript:alert(1)')).status).toBe(400)
   expect((await ask(s.viewer_token, 'https://localhost/')).body).toEqual({ ok: true }) // never asked, so nothing is learnt from the answer
 })
+test('the preview of a page: for editors, and never from inside our own network', async () => {
+  const s = await evalSession(), ask = (t: string | null, url: string) => call(t, 'POST', `/api/boards/${s.board_id}/preview`, { url }); expect((await ask(null, 'https://a.test')).status).toBe(401); expect((await ask(s.viewer_token, 'https://a.test')).status).toBe(403); for (const no of ['javascript:alert(1)', 'https://[::1]/']) expect((await ask(s.editor_token, no)).status, no).toBe(400)
+  for (const u of ['https://localhost/', 'https://127.0.0.1/', 'http://169.254.169.254/latest/meta-data/']) expect((await ask(s.editor_token, u)).body, u).toEqual({ title: '' })
+})
+test('a recording is known by its first bytes, whatever the sender calls it', async () => {
+  const s = await evalSession(), send = async (head: string) => { const r = await fetch(`${BASE}/api/boards/${s.board_id}/files`, { method: 'POST', headers: { authorization: 'Bearer ' + s.owner_token, 'content-type': 'audio/webm' }, body: Buffer.concat([Buffer.from(head, 'hex'), Buffer.alloc(32)]) as any }); return { status: r.status, id: (await r.json()).id } }
+  for (const [head, type] of [['1a45dfa3', 'audio/webm'], ['4f676753', 'audio/ogg'], ['0000001c66747970', 'audio/mp4']]) { const f = await send(head); expect(f.status, type).toBe(201); const r = await fetch(`${BASE}/api/boards/${s.board_id}/files/${f.id}`, { headers: { authorization: 'Bearer ' + s.viewer_token } }); expect(r.headers.get('content-type')).toBe(type); await r.arrayBuffer() }
+  expect((await send('3c68746d6c3e')).status).toBe(415)
+})
 test('voting: secret until it ends, counted by the server, and open to commenters', async () => {
   const s = await evalSession(), V = `/api/boards/${s.board_id}/votes`, put = (t: string, id: string, object_id: string, n: number) => call(t, 'PUT', `${V}/${id}`, { object_id, n })
   expect((await call(s.commenter_token, 'POST', V, { each: 3 })).status).toBe(403); const started = await call(s.editor_token, 'POST', V, { each: 3 }), id = started.body.round.id; expect(started.status).toBe(201); expect((await call(s.owner_token, 'POST', V, { each: 1 })).status).toBe(409)

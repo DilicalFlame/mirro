@@ -173,6 +173,11 @@ export class Stage {
     if (h > 0 && o.w > 3 * RIM) { c.fillStyle = P.mist; box(c, { x: o.x + RIM, y: o.y + STRIP, w: o.w - 2 * RIM, h }, 4); c.fill() }
     if (z < 0.2) return
     const { title, from } = cardOf(o), room = o.w - 28; c.textBaseline = 'alphabetic'; c.textAlign = 'left'; c.fillStyle = P.ink; c.font = `600 13px ${face}`; c.fillText(shorten(title, room, 13, measure, true), o.x + 14, o.y + 22)
+    const i = (o.src && h > 8 ? this.picture(o.src) : null) as ImageBitmap | null
+    if (i) { // whole, never larger than it is; a logo goes above the button
+      const W = o.w - 2 * RIM, logo = i.width < W / 2 && i.height < h / 2, k = logo ? Math.min(1, 56 / Math.max(i.width, i.height)) : Math.min(W / i.width, h / i.height), w = i.width * k, t = i.height * k; c.imageSmoothingQuality = 'high'
+      if (!logo) { c.drawImage(i, o.x + (o.w - w) / 2, o.y + STRIP + (h - t) / 2, w, t); return } if (h > 260) c.drawImage(i, o.x + (o.w - w) / 2, o.y + STRIP + h / 2 - 82 - t / 2, w, t)
+    }
     if (h > 110) { c.textAlign = 'center'; c.fillStyle = P.slate; c.font = `400 12px ${face}`; c.fillText(shorten(from, room, 12, measure), o.x + o.w / 2, o.y + STRIP + h / 2 + 44) }
   }
   /** The voice note that plays, and how far it is, from 0 to 1. */

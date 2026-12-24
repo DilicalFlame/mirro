@@ -209,6 +209,17 @@ test('Web pages: a site that refuses to be shown is a card that says so and open
   await v.keyboard.press('Shift+1'); const [tab] = await Promise.all([v.context().waitForEvent('page'), v.getByRole('button', { name: 'Open refuses.test in a new tab' }).click()]); await expect(tab).toHaveURL('https://refuses.test/'); await expect(v.locator('iframe')).toHaveCount(0)
 })
 
+test('Web pages: a card shows its page to everyone, and a site that refuses can be shown from its own window', async ({ browser }) => {
+  const s = await session(), a = await open(browser, s, 'owner'), v = await open(browser, s, 'viewer'), png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'), src = (await (await fetch(`${base}/api/boards/${s.board_id}/files`, { method: 'POST', headers: { authorization: 'Bearer ' + s.owner_token }, body: png })).json()).id as string
+  for (const p of [a, v]) { await p.route('**/api/frame?*', r => r.fulfill({ json: { ok: false } })); await p.context().route('https://refuses.test/**', r => r.fulfill({ contentType: 'text/html', body: 'there' })) } await a.route('**/preview', r => r.fulfill({ json: { title: 'The refusing site', src } }))
+  // the browser's own question cannot be answered here: a drawn picture stands for the chosen window
+  await a.evaluate(() => { navigator.mediaDevices.getDisplayMedia = async () => { const c = document.createElement('canvas'); c.width = 800; c.height = 500; const g = c.getContext('2d')!; setInterval(() => { g.fillStyle = '#0a7'; g.fillRect(0, 0, 800, 500) }, 50); return ((window as any).shown = c.captureStream(20)) } })
+  const o = async () => (await objects(s))[0]; await a.keyboard.press('w'); await a.getByLabel('Address of the page').fill('refuses.test'); await a.keyboard.press('Enter'); await soon(async () => [(await o())?.text, (await o())?.src]).toEqual(['The refusing site', src]); await v.keyboard.press('Shift+1'); await expect(v.getByRole('button', { name: 'Open The refusing site in a new tab' })).toBeVisible()
+  const [own] = await Promise.all([a.context().waitForEvent('page'), a.getByRole('button', { name: 'Show it live' }).click()]); await expect(own).toHaveURL('https://refuses.test/'); expect(await own.evaluate(() => window.opener)).toBeNull(); await a.bringToFront(); await a.getByRole('button', { name: 'Choose the window' }).click()
+  await expect.poll(() => a.locator('video').evaluate((x: HTMLVideoElement) => x.videoWidth)).toBe(800); await a.getByRole('button', { name: 'Keep this picture' }).click(); await soon(async () => (await o()).src !== src).toBe(true)
+  await a.getByRole('button', { name: 'Stop' }).click(); await expect(a.locator('video')).toHaveCount(0); expect(await a.evaluate(() => (window as any).shown.getTracks().every((t: MediaStreamTrack) => t.readyState === 'ended'))).toBe(true); await a.keyboard.press('Control+z'); await soon(async () => (await o()).src).toBe(src)
+})
+
 test('Voice: spoken words become notes from the microphone that is shown, on the device, and silence is explained', async ({ browser }) => {
   const s = await session(), a = await open(browser, s, 'owner'), v = (p: Page) => p.getByRole('region', { name: 'Voice' })
   await a.evaluate(() => {

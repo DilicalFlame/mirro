@@ -13,6 +13,7 @@ export const objects = async (s: S) => (await rest(s.owner_token, 'GET', `/board
 export const add = (s: S, o: object) => rest(s.editor_token, 'POST', `/boards/${s.board_id}/objects`, o) as Promise<BoardObject>
 export async function open(browser: Browser, s: S, role: 'owner' | 'editor' | 'commenter' | 'viewer', query = '') {
   const context = await browser.newContext(), page = await context.newPage(); page.on('pageerror', e => { throw e })
+  await page.route('**/api/boards/*/preview', r => r.fulfill({ json: { title: '' } })) // no test asks a real site
   await page.goto(`/b/${s.board_id}?token=${s[`${role}_token`]}${query}`); await ready(page); return page
 }
 export const ready = (p: Page) => expect(p.getByText(/^(Saved|Live)$/)).toBeVisible({ timeout: 10_000 })
