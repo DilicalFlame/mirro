@@ -10,7 +10,7 @@ test('2,000 objects: painted within 2 seconds, and smooth while panning for ten'
   const ms = await p.evaluate(() => performance.getEntriesByName('mirro:load')[0].duration)
   await p.evaluate(() => { const t = ((window as any).frames_ = [] as number[]); let last = performance.now(); const f = (n: number) => { t.push(n - last); last = n; requestAnimationFrame(f) }; requestAnimationFrame(f) })
   await p.mouse.move(640, 400); const end = Date.now() + 10_000; let i = 0; while (Date.now() < end) { await p.mouse.wheel(i % 120 < 60 ? 14 : -14, i % 160 < 80 ? 9 : -9); i++ }
-  const frames = await p.evaluate(() => ((window as any).frames_ as number[]).slice(5).sort((a, b) => a - b)), p95 = frames[Math.floor(frames.length * 0.95)], work = await p.evaluate(() => performance.getEntriesByName('mirro:frame').map(e => e.duration).sort((a, b) => a - b))
-  console.log(`first paint ${Math.round(ms)} ms, ${frames.length} frames, p95 ${p95.toFixed(1)} ms between frames, drawing p95 ${work.length ? work[Math.floor(work.length * 0.95)].toFixed(1) : '?'} ms`)
+  const frames = await p.evaluate(() => ((window as any).frames_ as number[]).slice(5).sort((a, b) => a - b)), p95 = frames[Math.floor(frames.length * 0.95)]
+  console.log(`first paint ${Math.round(ms)} ms, ${frames.length} frames, p95 ${p95.toFixed(1)} ms between frames`)
   expect(ms).toBeLessThan(2000); expect(p95).toBeLessThan(17.5) // 16.7 on a 60 Hz clock, which jitters by a fraction
 })

@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
 import { add, at, base, drag, list, objects, open, ready, rest, session, soon } from './browser.ts'
+import { join } from './kit.ts'
 
 test('J1 share link: a guest writes a note with the keyboard alone, and leaves when the link is turned off', async ({ browser }) => {
   const s = await session(), link = await rest(s.owner_token, 'POST', `/boards/${s.board_id}/links`, { role: 'editor' }), p = await (await browser.newContext()).newPage()
@@ -110,6 +111,43 @@ test('Live cursors: they move with a person, stay when the pointer leaves, and l
   await b.close(); await expect(a.getByRole('button', { name: '1 people here' })).toBeVisible()
 })
 
+test('Tools: a live cursor is the tool in hand, strokes show while they are drawn, and holding still makes a shape', async ({ browser }) => {
+  const s = await session(), [a, b] = await Promise.all([open(browser, s, 'owner'), open(browser, s, 'editor')]), draws = async () => (await objects(s)).filter(o => o.type === 'draw' || o.type === 'ellipse')
+  const seen = (x: number, y: number) => a.evaluate(([x, y]) => { const c = document.querySelectorAll<HTMLCanvasElement>('.cv canvas')[1], r = c.getBoundingClientRect(), d = c.width / r.width; return c.getContext('2d')!.getImageData((x - r.left) * d, (y - r.top) * d, 1, 1).data[3] }, [x, y])
+  await b.mouse.move(600, 300); await soon(() => seen(606, 309)).toBe(255) // the arrow points up and to the left
+  await b.keyboard.press('p'); await soon(() => seen(606, 309)).toBeLessThan(120); expect(await seen(610, 290)).toBe(255) // the pen stands on its tip
+  await b.mouse.down(); await b.mouse.move(800, 300, { steps: 12 }); await b.waitForTimeout(80); await b.mouse.move(804, 300); await soon(() => seen(700, 300)).toBeGreaterThan(100); expect(await draws()).toEqual([]) // on the other screen, and not on the board yet
+  await b.mouse.up(); await soon(draws).toMatchObject([{ type: 'draw' }])
+  await b.mouse.move(500, 500); await b.mouse.down(); for (let i = 1; i <= 40; i++) await b.mouse.move(600 - 100 * Math.cos(i / 6.4), 500 + 60 * Math.sin(i / 6.4)); await b.waitForTimeout(750); await b.mouse.up(); await soon(async () => (await draws()).map(o => o.type).sort()).toEqual(['draw', 'ellipse'])
+  await b.keyboard.press('x'); await drag(b, { x: 700, y: 280 }, 0, 50); await soon(async () => (await draws()).map(o => o.type)).toEqual(['ellipse']); await b.keyboard.press('Control+z'); await soon(async () => (await draws()).length).toBe(2)
+})
+
+test('Reactions: a viewer can stamp, point and talk without changing the board, and nonsense from a browser is ignored', async ({ browser }) => {
+  const s = await session(), [a, v] = await Promise.all([open(browser, s, 'owner'), open(browser, s, 'viewer')]), wrong: string[] = []; a.on('pageerror', e => wrong.push(e.message))
+  await v.keyboard.press('e'); await v.mouse.click(600, 300); await v.keyboard.press('l'); await drag(v, { x: 600, y: 400 }, 100, 20); await v.keyboard.press('/'); await v.keyboard.type('Why this one?'); await expect(v.getByLabel('Say something beside your cursor')).toHaveValue('Why this one?'); await v.keyboard.press('Escape'); expect(await objects(s)).toEqual([])
+  await expect(v.getByRole('button', { name: 'Look of the board' })).toHaveCount(0); await expect(v.getByRole('button', { name: 'Pen', exact: true })).toHaveCount(0)
+  await a.keyboard.press('e'); await a.mouse.click(500, 300); await soon(async () => (await objects(s)).map(o => o.type)).toEqual(['text'])
+  const x = await join(s.viewer_token, s.board_id), cursor = { x: 300, y: 200 }; for (const bad of [{ tool: 'constructor' }, { tool: { a: 1 } }, { tool: 'pen', ink: { id: 'k', c: 'toString', w: 99, n: 0.5, p: [1, 2] } }, { ink: { id: 'k', n: null, p: [null, 'a'] } }, { chat: { a: 1 }, pop: { n: {}, e: 'x', x: 'y' } }, { tool: 'laser', cursor: { x: 1, y: 1, down: 'yes' }, pop: 7 }]) { x.provider.awareness!.setLocalState({ cursor, ...bad }); await a.waitForTimeout(150) }
+  x.close(); await a.mouse.click(700, 300); await soon(async () => (await objects(s)).length).toBe(2); expect(wrong).toEqual([])
+})
+
+test('Look: a theme is shared with everyone, dark boards darken the page, and dark mode is one person’s own', async ({ browser }) => {
+  const s = await session(), [a, c] = await Promise.all([open(browser, s, 'owner'), open(browser, s, 'commenter')]), ground = (p: typeof a) => p.locator('.cv').evaluate(e => getComputedStyle(e).backgroundColor), tone = (p: typeof a) => p.evaluate(() => document.documentElement.dataset.tone)
+  const plain = await ground(c); await a.getByRole('button', { name: 'Look of the board' }).click(); await a.getByRole('menuitemradio', { name: 'Kraft' }).click(); await soon(() => ground(c)).not.toBe(plain); expect(await tone(c)).toBe('light')
+  await a.getByRole('menuitemradio', { name: 'Chalkboard' }).click(); await a.getByRole('menuitemcheckbox', { name: 'By hand' }).click(); await soon(() => tone(c)).toBe('dark'); await a.getByRole('menuitemradio', { name: 'Paper' }).click(); await soon(() => ground(c)).toBe(plain)
+  await a.getByRole('menuitemradio', { name: 'Dark', exact: true }).click(); await soon(() => tone(a)).toBe('dark'); expect(await tone(c)).toBe('light'); await a.reload(); await ready(a); expect(await tone(a)).toBe('dark')
+})
+
+test('Pictures, the right-click menu and presenting', async ({ browser }) => {
+  const s = await session(), a = await open(browser, s, 'owner'), b = await open(browser, s, 'viewer'); for (const [i, text] of ['One', 'Two'].entries()) await add(s, { type: 'frame', x: i * 700, y: 0, w: 500, h: 300, text })
+  const png = (await a.screenshot({ clip: { x: 0, y: 0, width: 300, height: 200 } })).toString('base64'), asked = b.waitForResponse(r => /\/files\/f_/.test(r.url()) && r.ok())
+  const files = await a.evaluateHandle(d => { const t = new DataTransfer(); t.items.add(new File([Uint8Array.from(atob(d), c => c.charCodeAt(0))], 'plan.png', { type: 'image/png' })); return t }, png)
+  await a.locator('.cv').dispatchEvent('drop', { dataTransfer: files, clientX: 640, clientY: 600 }); await soon(async () => (await objects(s)).filter(o => o.type === 'image')).toMatchObject([{ w: 300, h: 200, text: 'plan' }]); await asked
+  const [x, y] = [640, 600]; await a.keyboard.press('Escape'); await a.mouse.click(x, y, { button: 'right' }); await a.getByRole('menuitem', { name: 'Lock in place' }).click(); await drag(a, { x, y }, 90, 0); await a.waitForTimeout(300); const pic = (await objects(s)).find(o => o.type === 'image')!; expect(pic.style!.locked).toBe(true)
+  await a.mouse.click(x, y, { button: 'right' }); await a.getByRole('menuitem', { name: 'Unlock' }).click(); await a.keyboard.press('Escape')
+  await a.getByRole('button', { name: 'Present', exact: true }).click(); const deck = a.getByRole('toolbar', { name: 'Presenting' }); await expect(deck).toContainText('One 1 of 2'); await a.keyboard.press('ArrowRight'); await expect(deck).toContainText('Two 2 of 2'); await a.keyboard.press('Escape'); await expect(deck).toHaveCount(0)
+})
+
 test('Sharing: a board owner lets people in by email and by request, without the workspace', async ({ browser }) => {
   const key = Math.random().toString(36).slice(2), person = async (name: string) => {
     const c = await browser.newContext(), p = await c.newPage(), email = `${name}.${key}@test.invalid`.toLowerCase(), post = async (path: string, data: object) => { const r = await c.request.post(base + '/api' + path, { headers: { origin: base }, data }); expect(r.ok(), path).toBe(true); return r.json() }
@@ -129,15 +167,16 @@ test('Sharing: a board owner lets people in by email and by request, without the
   await ana.p.getByRole('button', { name: 'Role of Ben' }).click(); await ana.p.getByRole('menuitem', { name: 'Remove from this board' }).click(); await expect(ben.p.getByText('You cannot open this board')).toBeVisible()
 })
 
-for (const [name, path] of Object.entries({ login: '/login', signup: '/signup', status: '/status', evaluation: '/eval', landing: '/', boards: 'w', members: 'w/members', settings: 'w/settings', notifications: '/notifications', shared: '/shared', account: '/account', board: 'b', comments: 'b?panel=comments', facilitator: 'b?panel=ai', share: 'b?share=1', export: 'b?export=1', history: 'b/history' }))
+for (const [name, path] of Object.entries({ login: '/login', signup: '/signup', status: '/status', evaluation: '/eval', landing: '/', boards: 'w', members: 'w/members', settings: 'w/settings', notifications: '/notifications', shared: '/shared', account: '/account', 'boards, dark': 'w', 'settings, dark': 'w/settings', 'account, dark': '/account', 'login, dark': '/login', 'board, dark': 'b', 'facilitator, dark': 'b?panel=ai', 'share, dark': 'b?share=1', tools: 'b', look: 'b', board: 'b', comments: 'b?panel=comments', facilitator: 'b?panel=ai', share: 'b?share=1', export: 'b?export=1', history: 'b/history' }))
   test(`Accessibility: ${name}`, async ({ browser }) => {
-    const p = await (await browser.newContext({ reducedMotion: 'reduce' })).newPage()
-    if (!['login', 'signup', 'status', 'evaluation', 'landing'].includes(name)) {
+    const p = await (await browser.newContext({ reducedMotion: 'reduce', colorScheme: name.endsWith('dark') ? 'dark' : 'light' })).newPage()
+    if (!['login', 'login, dark', 'signup', 'status', 'evaluation', 'landing'].includes(name)) {
       const s = await session(), w = (await rest(s.owner_token, 'GET', '/me')).workspaces[0].slug; await add(s, { type: 'sticky', x: 0, y: 0, text: 'A note' })
       await rest(s.commenter_token, 'POST', `/boards/${s.board_id}/threads`, { x: 0, y: 0, body: 'A comment' })
       const to = path.replace(/^w/, '/w/' + w).replace(/^b/, '/b/' + s.board_id); await p.goto(`/b/${s.board_id}?token=${s.owner_token}`); await ready(p); await p.goto(to) // a token is only taken from a board's address
       await p.waitForTimeout(1500); expect(new URL(p.url()).pathname, 'the page asked for, not the login page').toBe(to.split('?')[0]); await expect(p.getByLabel('Password')).toHaveCount(0)
     } else { await p.goto(path); await p.waitForTimeout(1500) }
+    if (name === 'tools') { await p.keyboard.press('p'); await expect(p.getByRole('toolbar', { name: 'Options' })).toBeVisible() } if (name === 'look') await p.getByRole('button', { name: 'Look of the board' }).click()
     const r = await new AxeBuilder({ page: p }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
     expect(r.violations.filter(v => v.impact === 'serious' || v.impact === 'critical').map(v => `${v.id}: ${v.nodes.slice(0, 4).map(n => n.target.join(' ') + ' ' + (n.any[0]?.message ?? '')).join(' | ')}`)).toEqual([])
   })
