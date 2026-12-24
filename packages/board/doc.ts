@@ -22,8 +22,8 @@ export type Changeset = {
 }
 export type Run = { id: string; kind: string; label: string; who: string; name: string; at: string; state: 'applied' | 'undone'; cs?: Changeset; version?: string }
 
-export const SIZE: Record<ObjectType, [number, number]> = { sticky: [160, 160], rect: [160, 90], ellipse: [160, 100], text: [240, 40], connector: [160, 0], frame: [480, 360], draw: [80, 80], image: [320, 240], table: [420, 120], embed: [560, 400] }
-const FILL: Record<ObjectType, string> = { sticky: 'canary', rect: 'white', ellipse: 'white', text: 'none', connector: 'none', frame: 'white', draw: 'none', image: 'none', table: 'cobalt-soft', embed: 'white' }
+export const SIZE: Record<ObjectType, [number, number]> = { sticky: [160, 160], rect: [160, 90], ellipse: [160, 100], text: [240, 40], connector: [160, 0], frame: [480, 360], draw: [80, 80], image: [320, 240], table: [420, 120], embed: [560, 400], audio: [300, 64] }
+const FILL: Record<ObjectType, string> = { sticky: 'canary', rect: 'white', ellipse: 'white', text: 'none', connector: 'none', frame: 'white', draw: 'none', image: 'none', table: 'cobalt-soft', embed: 'white', audio: 'white' }
 
 export function toJson(id: string, m: Y.Map<any>): BoardObject {
   const j: any = { id }
@@ -39,8 +39,8 @@ export function valid(o: any): o is BoardObject {
   if (typeof o.z !== 'string' || o.z.length > 200 || !(FILLS as readonly string[]).includes(o.fill)) return false
   if (![o.x, o.y, o.w, o.h].every(n => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= LIMITS.coord)) return false
   if (o.type !== 'connector' && (o.w < 8 || o.h < 8)) return false
-  if (o.type === 'draw' && !(Array.isArray(o.pts) && o.pts.length >= 4 && o.pts.length <= LIMITS.points && o.pts.length % 2 === 0 && o.pts.every((n: any) => Number.isInteger(n) && n >= 0 && n <= 10_000))) return false
-  if (o.type === 'image' && !/^f_[0-9a-f]{32}$/.test(o.src)) return false
+  if ((o.type === 'draw' || (o.type === 'audio' && o.pts != null)) && !(Array.isArray(o.pts) && o.pts.length >= 4 && o.pts.length <= LIMITS.points && o.pts.length % 2 === 0 && o.pts.every((n: any) => Number.isInteger(n) && n >= 0 && n <= 10_000))) return false
+  if ((o.type === 'image' || o.type === 'audio') && !/^f_[0-9a-f]{32}$/.test(o.src)) return false
   if (o.type === 'table' && !soundTable(o)) return false
   // an address that is no web address could run as a script when somebody opens it
   if (o.style?.link == null ? o.type === 'embed' : typeof o.style.link !== 'string' || !/^https?:\/\//i.test(o.style.link)) return false

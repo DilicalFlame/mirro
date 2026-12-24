@@ -12,6 +12,7 @@ A shared whiteboard for retros, brainstorms and system design. Everyone edits at
 - Vote on what is there: 1, 3 or 5 votes each, secret until somebody shows the results. Commenters can vote too.
 - Make tables (`Shift T`) or paste cells from a spreadsheet. Several people can fill in a table, add rows and move columns at the same time.
 - Put web pages on the board (`W`, or paste a link): YouTube, Figma, Google Docs and most others. Nothing is loaded from another site until somebody opens the page. A site that refuses to be shown inside another one, such as Google's search page, is a card that opens in a new tab.
+- Speak, and each idea becomes a note. A recording can stay on the board as a voice note that everybody can play.
 - Drop or paste an Excalidraw drawing and it becomes objects you can edit.
 - Present frame by frame, run a timer, and right-click for the rest. Press `?` for every shortcut.
 
@@ -96,7 +97,7 @@ KILL="docker compose stop sync-1" BASE=http://localhost pnpm test:storm    # and
 - One server is one point of failure. Postgres and Redis run once.
 - 10,000 objects and 100 people per board are enforced limits; tests go up to 2,000 objects and seven clients.
 - There is no email. Invitations are links to copy, and there is no password reset by mail. Addresses are not verified either: inviting an email lets in whoever signed up with it.
-- Voice notes use the browser's own speech recognition, so they are missing where a browser has none. Recent versions of Chrome recognise many languages on the device; elsewhere the browser may send the audio to its vendor, and Mirro asks before that.
+- Speech becomes text through the browser's own recognition. Where a browser has none, you get the recording. Recent versions of Chrome recognise many languages on the device; elsewhere the browser may send the audio to its vendor, and Mirro asks before that.
 - PDFs use Helvetica. Lines with emoji or other scripts go in as pictures, so they cannot be selected.
 - Pictures need a connection to be added: up to 5 MB each and 300 a board, kept in Postgres. An older version in the history is shown in the board's present look.
 - When two people type in the same table cell, the last one wins. Other text is merged letter by letter.

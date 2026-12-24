@@ -22,6 +22,7 @@
   import Map from '../panels/Map.svelte'
   import Pins from '../panels/Pins.svelte'
   import Editor from '../panels/Editor.svelte'
+  import Sounds from '../panels/Sounds.svelte'
   import Embeds from '../panels/Embeds.svelte'
   import Look from '../panels/Look.svelte'
   import Tools from '../panels/Tools.svelte'
@@ -111,7 +112,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <div class="cv" class:ring bind:this={el} onkeyup={e => { if (e.key === 'Tab') ring = e.target === el }} onpointerdown={() => (ring = false)} onblur={() => (ring = false)} tabindex="0" role="application" aria-label="Board canvas. Tab moves between objects, Enter edits, arrows move." style="cursor:{b.cursor};{paper};color:{b.colours.ink};--ring:{following ? `var(--${following.colour})` : 'transparent'}">
     <canvas bind:this={base}></canvas><canvas bind:this={live}></canvas>
-    {#if s.ready}<Embeds {b} />{/if}
+    {#if s.ready}<Embeds {b} /><Sounds {b} />{/if}
     {#if s.ready && b.slide === null}<Pins {b} {s} active={router.q('thread')} />{#if s.round}<Votes {b} {s} can={talk} />{/if}<Away {b} {s} me={me.id} />{#if b.editing}{#key `${b.editing} ${b.cell?.r} ${b.cell?.c}`}<Editor {b} {s} id={b.editing} />{/key}{/if}{#if edit && b.sel.length && !b.dragging && !b.menu}<Bar {b} {s} {offline} />{/if}{/if}
     {#if s.ready && edit && !b.editing && empty}<div class="hint0"><b>Nothing here yet</b><p style="opacity:.8">{#if phone}Pick a tool below to begin.{:else}Press <kbd>N</kbd> to write a note, <kbd>P</kbd> to draw, or drop a picture here.{/if}{#if !phone && !offline}<br />Or let the <button class="link" onpointerdown={e => e.stopPropagation()} onclick={() => router.set({ panel: 'ai' })}>facilitator</button> draw a first diagram.{/if}</p></div>{/if}
     {#if b.chat !== null}<div class="chat" style="transform:translate({Math.min(b.spot[0] + 18, b.view.w - 250)}px,{Math.min(b.spot[1] + 16, b.view.h - 50)}px);background:{PALETTE[me.colour] ?? PALETTE.slate};color:{me.colour === 'canary' ? PALETTE.ink : '#fff'}"><input use:grab aria-label="Say something beside your cursor" placeholder="Say something" maxlength="120" value={b.chat} oninput={e => write(e.currentTarget.value)} onpointerdown={e => e.stopPropagation()} onblur={() => b.say(null)} onkeydown={e => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.select(); else if (e.key === 'Escape') { b.say(null); el.focus({ preventScroll: true }) } }} /></div>{/if}

@@ -91,14 +91,14 @@ export const boards = new Hono<Env>()
     starred ? await sql`insert into board_star values (${b.id}, ${u}) on conflict do nothing` : await sql`delete from board_star where board_id = ${b.id} and user_id = ${u}`
     return c.body(null, 204)
   })
-  /* ---------- pictures ---------- */
+  /* ---------- pictures and recordings ---------- */
   .post('/boards/:id/files', async c => {
-    const b = await need(c, c.req.param('id'), 'object.write'), bytes = Buffer.from(await c.req.arrayBuffer()); if (bytes.length > LIMITS.file) throw new Oops(413, 'too_large', 'A picture can be up to 5 MB.')
+    const b = await need(c, c.req.param('id'), 'object.write'), bytes = Buffer.from(await c.req.arrayBuffer()); if (bytes.length > LIMITS.file || bytes.length < 12) throw new Oops(413, 'too_large', 'A file can be up to 5 MB.')
     // what it is follows from its first bytes, never from what the sender says; SVG can carry scripts, so it is not taken
-    const type = bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ? 'image/png' : bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff ? 'image/jpeg' : bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp' : /^GIF8[79]a/.test(bytes.toString('latin1', 0, 6)) ? 'image/gif' : null
+    const type = bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ? 'image/png' : bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff ? 'image/jpeg' : bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp' : /^GIF8[79]a/.test(bytes.toString('latin1', 0, 6)) ? 'image/gif' : bytes.readUInt32BE(0) === 0x1a45dfa3 ? 'audio/webm' : bytes.toString('latin1', 0, 4) === 'OggS' ? 'audio/ogg' : bytes.toString('latin1', 4, 8) === 'ftyp' ? 'audio/mp4' : null
     if (!type) throw new Oops(415, 'invalid', 'Use a PNG, JPEG, WebP or GIF picture.')
     const id = 'f_' + hash(bytes as any).toString('hex').slice(0, 32), [{ n }] = await sql`select count(*)::int as n from board_file where board_id = ${b.id} and id <> ${id}`
-    if (n >= LIMITS.files) throw new Oops(413, 'too_large', `A board holds up to ${LIMITS.files} pictures.`) // ponytail: pictures taken off a board still count, because history and undo may need them
+    if (n >= LIMITS.files) throw new Oops(413, 'too_large', `A board holds up to ${LIMITS.files} pictures and recordings.`) // ponytail: pictures taken off a board still count, because history and undo may need them
     await sql`insert into board_file (board_id, id, type, bytes, created_by) values (${b.id}, ${id}, ${type}, ${bytes}, ${c.get('user').id}) on conflict do nothing`
     return c.json({ id }, 201)
   })

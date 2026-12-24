@@ -4,7 +4,7 @@
   import Tray from './Tray.svelte'
   import { TOOL_WORDS } from './tools.ts'
   let { b, phone, talk, voice = $bindable() }: { b: Board; phone: boolean; talk: boolean; voice: boolean } = $props()
-  const speech = 'webkitSpeechRecognition' in window || 'SpeechRecognition' in window, edit = $derived(b.s.canEdit)
+  const speech = 'MediaRecorder' in window, edit = $derived(b.s.canEdit)
   // look around, draw, build, talk. Pen and marker share a place, and so do the shapes: it shows the one used last
   const groups = $derived<Tool[][]>(
     !edit ? [['hand', 'zoom'], ['laser', 'stamp', ...(talk ? ['comment' as Tool] : [])]]

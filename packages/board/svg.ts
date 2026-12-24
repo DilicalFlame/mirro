@@ -29,6 +29,11 @@ export function wrap(text: string, width: number, size: number, measure: Measure
 export function shorten(text: string, width: number, size: number, measure: Measure, bold = false) { text = text.split('\n')[0]; if (measure(text, size, bold) <= width) return text; let n = text.length; while (n > 0 && measure(text.slice(0, n) + '…', size, bold) > width) n--; return n ? text.slice(0, n) + '…' : '' }
 /** What a card for a web page says: its name, and where it comes from. */
 export const cardOf = (o: BoardObject) => { const link = o.style?.link ?? '', name = siteOf(link).name; return { title: o.text.trim() || name, from: link.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '') } }
+/** Where the parts of a voice note are: its button, a bar for each moment, and its length in words. */
+export function soundOf(o: BoardObject) {
+  const r = Math.min(20, o.h / 2 - 6), x = o.x + 12 + r, y = o.y + o.h / 2, from = x + r + 12, room = o.x + o.w - 54 - from, n = Math.max(0, Math.floor(room / 5)), p = o.pts ?? [], s = Math.round(o.style?.secs ?? 0), up = o.text ? 8 : 0
+  return { play: { x, y, r }, up, bars: Array.from({ length: n }, (_, i) => { const h = Math.max(3, ((p[Math.floor((i / n) * p.length)] ?? 0) / 10_000) * (o.h - 24 - 2 * up)); return { x: from + i * 5, y: y - up - h / 2, w: 3, h } }), from, room, time: `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }
+}
 const STEPS = [24, 20, 18, 16, 14, 12]
 export type Label = { size: number; line: number; bold: boolean; align: 'left' | 'center'; lines: string[]; pad: number; height: number; /** how far below the middle of the shape its text sits */ dy: number }
 /** The room for text in a shape: from each side, of its height, and how far down. */
@@ -95,6 +100,9 @@ export function toSvg(list: BoardObject[], opt: { box?: Box; background?: boolea
       const g = gridOf(o), h = (g.ys[1] ?? o.y) - o.y
       out.push(`<rect ${r} rx="6" fill="${P.white}"/>`); if (headed(o) && h && o.fill !== 'none') out.push(`<path d="M${f(o.x)} ${f(o.y + h)}V${f(o.y + 6)}Q${f(o.x)} ${f(o.y)} ${f(o.x + 6)} ${f(o.y)}H${f(o.x + o.w - 6)}Q${f(o.x + o.w)} ${f(o.y)} ${f(o.x + o.w)} ${f(o.y + 6)}V${f(o.y + h)}Z" fill="${colour(o.fill)}"/>`)
       out.push(`<path d="${g.xs.slice(1, -1).map(x => `M${f(x)} ${f(o.y)}V${f(o.y + o.h)}`).join('')}${g.ys.slice(1, -1).map(y => `M${f(o.x)} ${f(y)}H${f(o.x + o.w)}`).join('')}" fill="none" stroke="${P.edge}"/><rect ${r} rx="6" fill="none" stroke="${P.edge}" stroke-width="1.5"/>`); g.cells.forEach(row => row.forEach(c => say(c, true)))
+    } else if (o.type === 'audio') {
+      const { play: p, bars, from, room, time, up } = soundOf(o); out.push(`<rect ${r} rx="10" fill="${P.white}" stroke="${P.edge}" stroke-width="1.5"/><circle cx="${f(p.x)}" cy="${f(p.y)}" r="${f(p.r)}" fill="${P.cobalt}"/><path d="M${f(p.x - 5)} ${f(p.y - 7)}l12 7-12 7z" fill="${P.white}"/><path d="${bars.map(b => `M${f(b.x + 1.5)} ${f(b.y)}v${f(b.h)}`).join('')}" stroke="${P.muted}" stroke-width="3" stroke-linecap="round" fill="none"/>`)
+      if (opt.text !== false) out.push(`<text x="${f(o.x + o.w - 12)}" y="${f(o.y + o.h / 2 - up + 4)}" font-size="12" text-anchor="end" fill="${P.slate}">${time}</text>${o.text ? `<text x="${f(from)}" y="${f(o.y + o.h - 9)}" font-size="12" fill="${P.slate}">${esc(shorten(o.text, room + 40, 12, measure))}</text>` : ''}`)
     } else if (o.type === 'embed') {
       const { title, from } = cardOf(o), room = o.w - 28, h = o.h - STRIP - RIM; out.push(`<rect ${r} rx="8" fill="${P.white}" stroke="${P.edge}" stroke-width="1.5"/>`); if (h > 0) out.push(`<rect x="${f(o.x + RIM)}" y="${f(o.y + STRIP)}" width="${f(o.w - 2 * RIM)}" height="${f(h)}" rx="4" fill="${P.mist}"/>`)
       if (opt.text !== false) out.push(`<text x="${f(o.x + 14)}" y="${f(o.y + 22)}" font-size="13" font-weight="600">${esc(shorten(title, room, 13, measure, true))}</text>${h > 30 ? `<text x="${f(o.x + o.w / 2)}" y="${f(o.y + STRIP + h / 2 + 4)}" font-size="12" text-anchor="middle" fill="${P.slate}">${esc(shorten(from, room, 12, measure))}</text>` : ''}`)

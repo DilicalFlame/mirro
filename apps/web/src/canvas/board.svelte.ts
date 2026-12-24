@@ -71,6 +71,8 @@ export class Board {
   /** Addresses whose site does not let itself be shown here. */
   refused = $state.raw<ReadonlySet<string>>(new Set())
   #asked = new Map<string, Promise<boolean>>()
+  /** The voice note that plays. */
+  playing = $state.raw<{ id: string; on: boolean; at: number } | null>(null)
   /** Changes while something is dragged, for what lies on the canvas. */
   moved = $state(0)
   openThread: (id: string) => void = () => {}
@@ -112,7 +114,7 @@ export class Board {
     this.#offs.push($effect.root(() => { $effect(() => { this.#peers(this.s.people) }); $effect(() => { if (this.s.round?.open) this.s.share('cursor', null) }); // a cursor would tell what somebody votes for
       $effect(() => { void [this.s.jobs, this.s.waiting, this.s.phase, this.sel, this.editing, this.place]; st.wake() }); $effect(() => { this.s.share('selection', this.sel.slice(0, 50)) }); $effect(() => { this.s.share('editing', this.editing); this.s.share('cell', this.editing && this.cell ? cellKey(this.cell.r, this.cell.c) : null) }); $effect(() => { st.setLook(this.s.look, isDark(this.s.look, tone.mine)); this.#look() }); $effect(() => { this.s.share('tool', this.mode === 'stamp' ? this.kit.stamp : this.mode); this.#look() }); $effect(() => { localStorage.setItem('mirro:kit', JSON.stringify(this.kit)) }) }))
     if (this.s.ready) this.#open()
-    return () => { this.stopEdit(); this.#offs.forEach(f => f()); clearTimeout(this.#cam) }
+    return () => { this.stopEdit(); this.#offs.forEach(f => f()); clearTimeout(this.#cam); this.silence(); this.#sounds.forEach(u => URL.revokeObjectURL(u)) }
   }
 
   /* ---------- from the document to the screen ---------- */
@@ -237,7 +239,7 @@ export class Board {
   }
   /** The server takes no SVG, because one can carry scripts: it goes up as a plain picture. */
   async #raster(f: Blob) { if (/png|jpeg|webp|gif/.test(f.type) && f.size < LIMITS.file) return this.upload(f); const i = new Image(), url = URL.createObjectURL(f); i.src = url; await i.decode(); const k = Math.min(1, 2000 / Math.max(i.naturalWidth, i.naturalHeight)), c = document.createElement('canvas'); c.width = Math.max(1, i.naturalWidth * k); c.height = Math.max(1, i.naturalHeight * k); c.getContext('2d')!.drawImage(i, 0, 0, c.width, c.height); URL.revokeObjectURL(url); return this.upload((await new Promise<Blob | null>(r => c.toBlob(r, 'image/webp', 0.86)))!) }
-  upload = async (data: Blob): Promise<string> => { if (data.size > LIMITS.file) throw new Error('A picture can be up to 5 MB.'); return (await api('POST', `/boards/${this.s.id}/files`, data)).id }
+  upload = async (data: Blob): Promise<string> => { if (data.size > LIMITS.file) throw new Error('A file can be up to 5 MB.'); return (await api('POST', `/boards/${this.s.id}/files`, data)).id }
 
   /** Closes most of the gap in each frame, at the same speed on every screen: smooth between messages, and never far behind. */
   #chase(c: { x: number; y: number; sx: number; sy: number; f: number }, now: number) {
@@ -321,7 +323,7 @@ export class Board {
 
   #panning(e: PointerEvent): Drag {
     let x = e.clientX, y = e.clientY, far = false; const o = this.stage.hit(...this.#pt(e)); this.follow = null
-    return { cursor: 'grabbing', move: v => { if (!far && Math.hypot(v.clientX - x, v.clientY - y) < 4) return; far = true; this.stage.pan(x - v.clientX, y - v.clientY); x = v.clientX; y = v.clientY }, up: () => { if (far || this.s.canEdit) return; if (o?.type === 'embed') this.use(o.id); else if (o?.style?.link) open(o.style.link, '_blank', 'noopener,noreferrer') } }
+    return { cursor: 'grabbing', move: v => { if (!far && Math.hypot(v.clientX - x, v.clientY - y) < 4) return; far = true; this.stage.pan(x - v.clientX, y - v.clientY); x = v.clientX; y = v.clientY }, up: () => { if (far || this.s.canEdit) return; if (o?.type === 'embed') this.use(o.id); else if (o?.type === 'audio') this.play(o.id); else if (o?.style?.link) open(o.style.link, '_blank', 'noopener,noreferrer') } }
   }
   #select(e: PointerEvent, p: Pt, touch: boolean): Drag | null {
     const h = this.#handle(p, touch ? 18 : 0); if (h) return h.start(p)
@@ -402,7 +404,7 @@ export class Board {
     return found.sort((a, b) => a.d - b.d)[0] ?? null
   }
   /** The handles that resize. Text only gets wider; a group with something turned in it keeps its proportions. */
-  #corners(list: BoardObject[]) { const wide = list.length === 1 && list[0].type === 'text', even = list.length > 1 && list.some(turnOf); return HANDLES.filter(([hx, hy]) => !(wide && hy) && !(even && !(hx && hy))) }
+  #corners(list: BoardObject[]) { const wide = list.length === 1 && (list[0].type === 'text' || list[0].type === 'audio'), even = list.length > 1 && list.some(turnOf); return HANDLES.filter(([hx, hy]) => !(wide && hy) && !(even && !(hx && hy))) }
   /** The handle that turns, beyond the lower left corner. */
   #knob(b: Box): Pt { const g = 17 / this.stage.cam.z; return [b.x - g, b.y + b.h + g] }
   #dot(b: Box, s: (typeof SIDES)[number]): Pt { const g = 20 / this.stage.cam.z; return anchor({ x: b.x - g, y: b.y - g, w: b.w + 2 * g, h: b.h + 2 * g }, s) }
@@ -499,7 +501,7 @@ export class Board {
   /** The next shape on that side, joined with a line: a flowchart grows without leaving the keyboard. */
   grow(id: string, side: (typeof SIDES)[number]) {
     const o = this.stage.get(id); if (!o || !joins(o) || !this.s.canEdit) return; this.stopEdit()
-    const [dx, dy] = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] }[side], gap = 90, e = extent(o, this.stage.get), [cx, cy] = centre(o), b = { x: Math.round(cx - o.w / 2 + dx * ((e.w + o.w) / 2 + gap)), y: Math.round(cy - o.h / 2 + dy * ((e.h + o.h) / 2 + gap)), w: o.w, h: o.h }, type = ['image', 'text', 'table', 'embed'].includes(o.type) ? 'rect' : o.type
+    const [dx, dy] = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] }[side], gap = 90, e = extent(o, this.stage.get), [cx, cy] = centre(o), b = { x: Math.round(cx - o.w / 2 + dx * ((e.w + o.w) / 2 + gap)), y: Math.round(cy - o.h / 2 + dy * ((e.h + o.h) / 2 + gap)), w: o.w, h: o.h }, type = ['image', 'text', 'table', 'embed', 'audio'].includes(o.type) ? 'rect' : o.type
     for (let i = 1; i < 60 && this.stage.within(b).some(x => shape(x) && overlaps(extent(x, this.stage.get), b)); i++) { const k = Math.ceil(i / 2) * (i % 2 ? 1 : -1); if (dx) b.y = Math.round(o.y + k * (o.h + 30)); else b.x = Math.round(o.x + k * (o.w + 30)) } // beside the ones already there
     const { lineage, link, locked, ...style } = o.style ?? {}, n = this.s.create({ type, ...b, fill: type === o.type ? o.fill : 'white', ...(Object.keys(style).length && type === o.type ? { style } : {}), ...this.#in(centre(b)) })
     this.s.create({ type: 'connector', x: b.x, y: b.y, w: 0, h: 0, from: { id, side: 'auto' }, to: { id: n, side: 'auto' }, style: { arrow: 'end', route: this.kit.route } }); this.s.commit(); this.show({ x: b.x - 40, y: b.y - 40, w: b.w + 80, h: b.h + 80 }); this.begin(n)
@@ -634,6 +636,31 @@ export class Board {
   }
   shut(id: string) { this.live = this.live.filter(i => i !== id); this.using = null }
 
+  /* ---------- voice notes ---------- */
+  #player: HTMLAudioElement | null = null; #sounds = new Map<string, string>()
+  /** Plays a voice note, or pauses it. Only this person hears it. */
+  async play(id: string) {
+    const o = this.stage.get(id); if (o?.type !== 'audio') return
+    if (this.playing?.id === id && this.#player?.src) { void (this.#player.paused ? this.#player.play() : this.#player.pause()); return }
+    this.silence(); const a = (this.#player = new Audio()), secs = o.style?.secs || 1; this.playing = { id, on: true, at: 0 }
+    try {
+      let url = this.#sounds.get(o.src!); if (!url) this.#sounds.set(o.src!, (url = URL.createObjectURL(await blob(`/boards/${this.s.id}/files/${o.src}`)))); if (this.#player !== a) return
+      const tell = () => { if (this.#player !== a) return; this.playing = this.stage.heard = { id, on: !a.paused, at: Math.min(1, a.currentTime / secs) }; this.stage.touch(id) }
+      const step = () => { if (this.#player !== a) return; if (!this.stage.get(id)) return this.silence(); tell(); if (!a.paused) requestAnimationFrame(step) }
+      a.onplay = step; a.onpause = a.onseeked = tell; a.onended = () => this.#player === a && this.silence(); a.src = url; await a.play()
+    } catch { if (this.#player === a) { this.silence(); toasts.show('This recording could not be played', { detail: 'Check your connection, then try again.', tone: 'bad' }) } }
+  }
+  silence() { const id = this.playing?.id; this.#player?.pause(); this.#player = this.playing = null; if (this.stage) { this.stage.heard = null; if (id) this.stage.touch(id) } }
+  /** Jumps to a part of the note that plays, from 0 to 1. */
+  seek(k: number) { const o = this.playing && this.stage.get(this.playing.id); if (o && this.#player) this.#player.currentTime = k * (o.style?.secs || 0) }
+  /** Puts a recording on the board, for everybody to play. */
+  async voiceNote(data: Blob, secs: number, pts: number[]) {
+    const src = await this.upload(data), [w, h] = SIZE.audio, m = this.middle(), spot = freeSpot({ x: Math.round(m[0] - w / 2), y: Math.round(m[1] - h / 2), w, h }, this.#solid()); this.#sounds.set(src, URL.createObjectURL(data))
+    const id = this.s.create({ type: 'audio', src, pts, style: { secs: Math.max(1, Math.round(secs)) }, ...spot, ...this.#in(centre(spot)) }); this.s.commit(); this.pick('select'); this.sel = [id]; this.show(spot)
+  }
+  /** Goes to the notes that were just spoken. */
+  showSpoken() { const l = this.#spoken.filter(i => this.stage.get(i)); if (l.length) { this.pick('select'); this.sel = l; this.reveal(l, 1500) } }
+
   #spoken: string[] = []
   /** Spoken phrases go in a row of four, then the next row. */
   spoken(text: string, restart = false) {
@@ -646,7 +673,7 @@ export class Board {
   #from: BoardObject | null = null
   /** Opens the text of an object, or of one cell. */
   begin(id: string, by?: 'key' | 'click', at?: { r: string; c: string } | null) {
-    if (this.stage.get(id)?.type === 'embed') return this.use(id)
+    if (this.stage.get(id)?.type === 'embed') return this.use(id); if (this.stage.get(id)?.type === 'audio') return this.play(id)
     if (!this.s.canEdit) return
     const last = this.cell, g = this.stage.get(id)?.type === 'table' ? gridOf(this.stage.get(id)!) : null, cell = g?.rows.length && g.cols.length ? { id, ...(at ?? (last?.id === id && this.stage.get(id)![`r:${last.r}`] && this.stage.get(id)![`c:${last.c}`] ? { r: last.r, c: last.c } : { r: g.rows[0].id, c: g.cols[0].id })) } : null
     if (this.editing && (this.editing !== id || (cell && (cell.r !== last?.r || cell.c !== last.c)))) this.stopEdit()
@@ -843,5 +870,5 @@ const tagAt = (at: [number, number] | null): Pt => (at ? [Math.min(16, 25 - at[0
 function wrapped(t: string, w: (s: string) => number, most: number) { const out: string[] = []; let l = ''; for (const c of t.split(/(?<=\s)/)) { if (l && w(l + c) > most) { out.push(l); l = '' } l += c; while (w(l) > most) { let n = l.length - 1; while (n > 1 && w(l.slice(0, n)) > most) n--; out.push(l.slice(0, n)); l = l.slice(n) } } return [...out, l].slice(0, 5) }
 /** Letters are shortcuts only when nobody is typing. */
 export const typing = () => { const a = document.activeElement as HTMLElement | null; return !!a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) }
-export const describe = (o: BoardObject, b: Board) => { const kind = { sticky: 'Sticky note', rect: 'Rectangle', ellipse: 'Ellipse', text: 'Text', connector: 'Connector', frame: 'Frame', draw: 'Drawing', image: 'Picture', table: 'Table', embed: 'Web page' }[o.type], f = o.frame && b.stage.get(o.frame)?.text, end = (e?: End) => (e && b.stage.get(e.id)?.text) || 'a point'; return o.type === 'connector' ? `${kind} from ${end(o.from)} to ${end(o.to)}${o.text ? ', ' + o.text : ''}` : `${kind}, ${o.type === 'table' ? `${gridOf(o).rows.length} rows, ${gridOf(o).cols.length} columns: ${wordsOf(o).replace(/\s+/g, ' ').trim().slice(0, 200) || 'empty'}` : o.type === 'embed' ? o.text || siteOf(o.style!.link!).name : o.text || 'empty'}${f ? `, in ${f}` : ''}` }
+export const describe = (o: BoardObject, b: Board) => { const kind = { sticky: 'Sticky note', rect: 'Rectangle', ellipse: 'Ellipse', text: 'Text', connector: 'Connector', frame: 'Frame', draw: 'Drawing', image: 'Picture', table: 'Table', embed: 'Web page', audio: 'Voice note' }[o.type], f = o.frame && b.stage.get(o.frame)?.text, end = (e?: End) => (e && b.stage.get(e.id)?.text) || 'a point'; return o.type === 'connector' ? `${kind} from ${end(o.from)} to ${end(o.to)}${o.text ? ', ' + o.text : ''}` : `${kind}, ${o.type === 'table' ? `${gridOf(o).rows.length} rows, ${gridOf(o).cols.length} columns: ${wordsOf(o).replace(/\s+/g, ' ').trim().slice(0, 200) || 'empty'}` : o.type === 'embed' ? o.text || siteOf(o.style!.link!).name : o.text || 'empty'}${f ? `, in ${f}` : ''}` }
 export { plural, objectsOf }

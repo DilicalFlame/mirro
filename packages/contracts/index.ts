@@ -70,17 +70,17 @@ export function newId(prefix: string) {
 }
 
 /* ---------- shapes that travel ---------- */
-export const OBJECT_TYPES = ['sticky', 'rect', 'ellipse', 'text', 'connector', 'frame', 'draw', 'image', 'table', 'embed'] as const
+export const OBJECT_TYPES = ['sticky', 'rect', 'ellipse', 'text', 'connector', 'frame', 'draw', 'image', 'table', 'embed', 'audio'] as const
 export type ObjectType = (typeof OBJECT_TYPES)[number]
 export type End = { id: string; side?: 'auto' | 'n' | 'e' | 's' | 'w' }
 export const SHAPES = ['diamond', 'triangle', 'hexagon', 'pill', 'cylinder', 'star', 'bubble'] as const
 export type Shape = (typeof SHAPES)[number]
-export type Style = { /** a rectangle drawn as something else */ shape?: Shape; stroke?: (typeof STROKES)[number]; width?: 1 | 2 | 3; marker?: boolean; arrow?: 'end' | 'both' | 'none'; route?: 'elbow' | 'straight' | 'curve'; dash?: boolean; bold?: boolean; align?: 'left' | 'center'; size?: number; link?: string; locked?: boolean; /** the first row of a table is a header unless this is false */ head?: boolean; lineage?: string[] }
+export type Style = { /** a rectangle drawn as something else */ shape?: Shape; stroke?: (typeof STROKES)[number]; width?: 1 | 2 | 3; marker?: boolean; arrow?: 'end' | 'both' | 'none'; route?: 'elbow' | 'straight' | 'curve'; dash?: boolean; bold?: boolean; align?: 'left' | 'center'; size?: number; link?: string; /** how long a recording is */ secs?: number; locked?: boolean; /** the first row of a table is a header unless this is false */ head?: boolean; lineage?: string[] }
 /** A row or a column of a table: its place in the order, and its share of the size. */
 export type Line = { z: string; s: number }
 export type BoardObject = {
   id: string; type: ObjectType; x: number; y: number; w: number; h: number; text: string; fill: string; z: string
-  frame?: string; from?: End; to?: End; style?: Style; /** a drawing: x, y, x, y … in ten-thousandths of its box */ pts?: number[]; /** a picture: the id of its file */ src?: string; /** degrees clockwise, about its middle; lines and frames stay upright */ turn?: number; by: string; at: string; created_by: string
+  frame?: string; from?: End; to?: End; style?: Style; /** a drawing: x, y, x, y … in ten-thousandths of its box; a recording: how loud it is from start to end */ pts?: number[]; /** a picture or a recording: the id of its file */ src?: string; /** degrees clockwise, about its middle; lines and frames stay upright */ turn?: number; by: string; at: string; created_by: string
   /** a table: rows, columns and cells, each on its own (see packages/board/table.ts) */ [line: `r:${string}` | `c:${string}`]: Line; [cell: `t:${string}`]: string
 }
 export type Person = { id: string; name: string; colour: string; role: Role }
@@ -110,7 +110,7 @@ const mentions = z.array(z.string().max(64)).max(20).optional()
 // a style value that is not known is left out, like an unknown field
 const maybe = <T extends z.ZodType>(t: T) => t.optional().catch(undefined)
 const turn = z.number().min(-360).max(360)
-const style = z.object({ shape: maybe(z.enum(SHAPES)), stroke: maybe(z.enum(STROKES)), width: maybe(z.union([z.literal(1), z.literal(2), z.literal(3)])), marker: maybe(z.boolean()), arrow: maybe(z.enum(['end', 'both', 'none'])), route: maybe(z.enum(['elbow', 'straight', 'curve'])), dash: maybe(z.boolean()), bold: maybe(z.boolean()), align: maybe(z.enum(['left', 'center'])), size: maybe(z.number().min(8).max(200)), link: maybe(z.string().max(2000).regex(/^https?:\/\//i)), locked: maybe(z.boolean()), head: maybe(z.boolean()) })
+const style = z.object({ shape: maybe(z.enum(SHAPES)), stroke: maybe(z.enum(STROKES)), width: maybe(z.union([z.literal(1), z.literal(2), z.literal(3)])), marker: maybe(z.boolean()), arrow: maybe(z.enum(['end', 'both', 'none'])), route: maybe(z.enum(['elbow', 'straight', 'curve'])), dash: maybe(z.boolean()), bold: maybe(z.boolean()), align: maybe(z.enum(['left', 'center'])), size: maybe(z.number().min(8).max(200)), link: maybe(z.string().max(2000).regex(/^https?:\/\//i)), locked: maybe(z.boolean()), head: maybe(z.boolean()), secs: maybe(z.number().min(0).max(3600)) })
 const pts = z.array(z.number().int().min(0).max(10_000)).min(4).max(LIMITS.points), src = z.string().regex(/^f_[0-9a-f]{32}$/)
 export const http = {
   signup: z.object({ name, email, password: z.string().min(10, 'Use at least 10 characters').max(200) }),

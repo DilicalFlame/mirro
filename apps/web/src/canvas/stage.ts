@@ -1,5 +1,5 @@
 import RBush from 'rbush'
-import { HAND, RIM, STRIP, arrowHead, byZ, cardOf, cellKey, centre, connectorPoints, distanceToLine, edgeOf, extent, fit, gridOf, headed, inkPath, inkPoints, insideOutline, lineWidth, middle, outline, rough, shapePath, shorten, strokeOf, turnOf, upright, type Box, type Label, type Pt } from '@mirro/board'
+import { HAND, RIM, STRIP, arrowHead, byZ, cardOf, cellKey, centre, connectorPoints, distanceToLine, edgeOf, extent, fit, gridOf, headed, inkPath, inkPoints, insideOutline, lineWidth, middle, outline, rough, shapePath, shorten, soundOf, strokeOf, turnOf, upright, type Box, type Label, type Pt } from '@mirro/board'
 import { PLAIN, inkOn, paletteOf, type BoardObject, type Look } from '@mirro/contracts'
 
 /* The document is the truth. This is a cache shaped for drawing: plain objects, a spatial index, and two canvases. */
@@ -175,6 +175,15 @@ export class Stage {
     const { title, from } = cardOf(o), room = o.w - 28; c.textBaseline = 'alphabetic'; c.textAlign = 'left'; c.fillStyle = P.ink; c.font = `600 13px ${face}`; c.fillText(shorten(title, room, 13, measure, true), o.x + 14, o.y + 22)
     if (h > 110) { c.textAlign = 'center'; c.fillStyle = P.slate; c.font = `400 12px ${face}`; c.fillText(shorten(from, room, 12, measure), o.x + o.w / 2, o.y + STRIP + h / 2 + 44) }
   }
+  /** The voice note that plays, and how far it is, from 0 to 1. */
+  heard: { id: string; at: number; on: boolean } | null = null
+  #sound(c: CanvasRenderingContext2D, o: BoardObject) {
+    const z = this.cam.z, P = this.pal, { play: p, bars, from, room, time, up } = soundOf(o), h = this.heard?.id === o.id ? this.heard : null
+    c.setLineDash([]); c.fillStyle = P.white; box(c, o, z < 0.15 ? 0 : 10); c.fill(); c.strokeStyle = P.edge; c.lineWidth = Math.max(1.5, 1 / z); c.stroke(); c.fillStyle = P.cobalt; c.beginPath(); c.arc(p.x, p.y, Math.max(1, p.r), 0, 7); c.fill(); if (z < 0.2) return
+    c.fillStyle = P.white; c.beginPath(); if (h?.on) { c.rect(p.x - 6, p.y - 7, 4, 14); c.rect(p.x + 2, p.y - 7, 4, 14) } else { c.moveTo(p.x - 5, p.y - 7); c.lineTo(p.x + 7, p.y); c.lineTo(p.x - 5, p.y + 7) } c.fill()
+    for (const [done, colour] of [[true, P.cobalt], [false, P.muted]] as const) { c.fillStyle = colour; c.beginPath(); bars.forEach((b, i) => { if ((!!h && i / bars.length < h.at) === done) c.roundRect(b.x, b.y, b.w, b.h, 1.5) }); c.fill() }
+    c.fillStyle = P.slate; c.font = `400 12px ${face}`; c.textBaseline = 'alphabetic'; c.textAlign = 'right'; c.fillText(time, o.x + o.w - 12, o.y + o.h / 2 - up + 4); if (o.text && o.h > 50) { c.textAlign = 'left'; c.fillText(shorten(o.text, room + 40, 12, measure), from, o.y + o.h - 9) }
+  }
   draw(c: CanvasRenderingContext2D, o: BoardObject) {
     const faint = this.faint.has(o.id); if (!faint && !turnOf(o)) return this.#draw(c, o)
     c.save(); if (faint) c.globalAlpha = 0.25; tilt(c, o); this.#draw(c, o); c.restore()
@@ -195,7 +204,7 @@ export class Stage {
       return
     }
     if (o.type === 'draw') { c.fillStyle = P[strokeOf(o)]; if (o.style?.marker) { c.save(); c.globalAlpha *= 0.4 } c.fill(pathsOf(o, false, () => ({ fill: inkPath(inkPoints(o), lw, o.style?.marker), line: '' })).fill); if (o.style?.marker) c.restore(); return }
-    if (o.type === 'table') return this.#table(c, o); if (o.type === 'embed') return this.#card(c, o)
+    if (o.type === 'table') return this.#table(c, o); if (o.type === 'embed') return this.#card(c, o); if (o.type === 'audio') return this.#sound(c, o)
     if (o.type === 'image') { const i = this.picture(o.src!); if (i) { c.imageSmoothingQuality = 'high'; c.drawImage(i, o.x, o.y, o.w, o.h) } else { c.fillStyle = P.mist; box(c, o, 4); c.fill() } return }
     if (o.type === 'sticky') {
       if (z >= 0.15) { c.fillStyle = 'rgba(23,26,33,.09)'; c.fillRect(o.x + 3, o.y + 5, o.w - 6, o.h) }
