@@ -148,6 +148,27 @@ test('Pictures, the right-click menu and presenting', async ({ browser }) => {
   await a.getByRole('button', { name: 'Present', exact: true }).click(); const deck = a.getByRole('toolbar', { name: 'Presenting' }); await expect(deck).toContainText('One 1 of 2'); await a.keyboard.press('ArrowRight'); await expect(deck).toContainText('Two 2 of 2'); await a.keyboard.press('Escape'); await expect(deck).toHaveCount(0)
 })
 
+test('Voting: commenters take part, nobody sees where others vote, and the ranking comes at the end', async ({ browser }) => {
+  const s = await session(); for (const [i, text] of ['Search', 'Dark mode', 'Export'].entries()) await add(s, { type: 'sticky', x: i * 200, y: 0, text })
+  const [a, c, v] = await Promise.all((['owner', 'commenter', 'viewer'] as const).map(r => open(browser, s, r))), vote = (p: typeof a, on: string) => p.getByRole('button', { name: new RegExp(`^Vote for .*${on}`) })
+  await a.getByRole('button', { name: 'More', exact: true }).click(); await a.getByRole('menuitem', { name: 'Start a vote with 3 votes each' }).click()
+  await vote(c, 'Dark mode').click(); await vote(c, 'Dark mode').click(); await vote(c, 'Export').click(); await expect(c.getByText('All votes used')).toBeVisible(); await expect(vote(c, 'Search')).toBeDisabled()
+  await c.getByRole('button', { name: /^Take a vote back from .*Export/ }).click(); await expect(c.getByText('1 vote left')).toBeVisible(); await expect(vote(v, 'Search')).toHaveCount(0)
+  await expect(a.getByText('1 person voted')).toBeVisible(); const at = (await vote(c, 'Search').boundingBox())!, drawn = () => a.evaluate(([x, y]) => { const e = document.querySelectorAll<HTMLCanvasElement>('.cv canvas')[1], r = e.getBoundingClientRect(), d = e.width / r.width; return e.getContext('2d')!.getImageData((x - r.left) * d, (y - r.top) * d, 40, 40).data.some(n => n) }, [at.x, at.y]); await a.mouse.move(5, 5); await vote(c, 'Search').hover(); await a.waitForTimeout(400); expect(await drawn(), 'no cursor over what somebody may vote for').toBe(false)
+  await vote(a, 'Search').click(); await c.reload(); await expect(c.getByText('1 vote left')).toBeVisible(); await a.getByRole('button', { name: 'Show results' }).click()
+  await expect(v.getByText('3 votes')).toBeVisible(); await v.getByRole('button', { name: 'Results of the vote' }).click(); await expect(v.getByRole('menuitem').first()).toContainText('Dark mode'); await v.keyboard.press('Escape')
+  await a.getByRole('button', { name: 'Clear the vote' }).click(); await expect(v.getByRole('group', { name: 'Voting' })).toHaveCount(0)
+})
+
+test('Excalidraw: a dropped file becomes objects that can be edited, and one undo takes them away', async ({ browser }) => {
+  const s = await session(), a = await open(browser, s, 'owner'), e = { x: 0, y: 0, width: 160, height: 80, strokeColor: '#1e1e1e', backgroundColor: '#a5d8ff', roughness: 1 }
+  const drop = async (text: string) => { const d = await a.evaluateHandle(t => { const x = new DataTransfer(); x.items.add(new File([t], 'plan.excalidraw')); return x }, text); await a.locator('.cv').dispatchEvent('drop', { dataTransfer: d, clientX: 600, clientY: 400 }) }
+  await drop('{"type":"something"}'); await expect(a.getByText('plan.excalidraw is not an Excalidraw file')).toBeVisible()
+  await drop(JSON.stringify({ type: 'excalidraw', elements: [{ ...e, id: 'a', type: 'rectangle' }, { ...e, id: 't', type: 'text', containerId: 'a', text: 'Client' }, { ...e, id: 'b', type: 'ellipse', x: 300 }, { ...e, id: 'c', type: 'arrow', points: [[160, 40], [300, 40]], startBinding: { elementId: 'a' }, endBinding: { elementId: 'b' }, endArrowhead: 'arrow' }] }))
+  await soon(async () => (await objects(s)).map(o => o.type).sort()).toEqual(['connector', 'ellipse', 'rect']); const l = await objects(s), line = l.find(o => o.type === 'connector')!; expect(l.find(o => o.id === line.from!.id)).toMatchObject({ text: 'Client', fill: 'cobalt-soft' })
+  await a.keyboard.press('Control+z'); await soon(() => objects(s)).toEqual([])
+})
+
 test('Sharing: a board owner lets people in by email and by request, without the workspace', async ({ browser }) => {
   const key = Math.random().toString(36).slice(2), person = async (name: string) => {
     const c = await browser.newContext(), p = await c.newPage(), email = `${name}.${key}@test.invalid`.toLowerCase(), post = async (path: string, data: object) => { const r = await c.request.post(base + '/api' + path, { headers: { origin: base }, data }); expect(r.ok(), path).toBe(true); return r.json() }
@@ -167,7 +188,7 @@ test('Sharing: a board owner lets people in by email and by request, without the
   await ana.p.getByRole('button', { name: 'Role of Ben' }).click(); await ana.p.getByRole('menuitem', { name: 'Remove from this board' }).click(); await expect(ben.p.getByText('You cannot open this board')).toBeVisible()
 })
 
-for (const [name, path] of Object.entries({ login: '/login', signup: '/signup', status: '/status', evaluation: '/eval', landing: '/', boards: 'w', members: 'w/members', settings: 'w/settings', notifications: '/notifications', shared: '/shared', account: '/account', 'boards, dark': 'w', 'settings, dark': 'w/settings', 'account, dark': '/account', 'login, dark': '/login', 'board, dark': 'b', 'facilitator, dark': 'b?panel=ai', 'share, dark': 'b?share=1', tools: 'b', look: 'b', board: 'b', comments: 'b?panel=comments', facilitator: 'b?panel=ai', share: 'b?share=1', export: 'b?export=1', history: 'b/history' }))
+for (const [name, path] of Object.entries({ login: '/login', signup: '/signup', status: '/status', evaluation: '/eval', landing: '/', boards: 'w', members: 'w/members', settings: 'w/settings', notifications: '/notifications', shared: '/shared', account: '/account', 'boards, dark': 'w', 'settings, dark': 'w/settings', 'account, dark': '/account', 'login, dark': '/login', 'board, dark': 'b', 'facilitator, dark': 'b?panel=ai', 'share, dark': 'b?share=1', tools: 'b', look: 'b', voting: 'b', 'voting, dark': 'b', board: 'b', comments: 'b?panel=comments', facilitator: 'b?panel=ai', share: 'b?share=1', export: 'b?export=1', history: 'b/history' }))
   test(`Accessibility: ${name}`, async ({ browser }) => {
     const p = await (await browser.newContext({ reducedMotion: 'reduce', colorScheme: name.endsWith('dark') ? 'dark' : 'light' })).newPage()
     if (!['login', 'login, dark', 'signup', 'status', 'evaluation', 'landing'].includes(name)) {
@@ -176,6 +197,7 @@ for (const [name, path] of Object.entries({ login: '/login', signup: '/signup', 
       const to = path.replace(/^w/, '/w/' + w).replace(/^b/, '/b/' + s.board_id); await p.goto(`/b/${s.board_id}?token=${s.owner_token}`); await ready(p); await p.goto(to) // a token is only taken from a board's address
       await p.waitForTimeout(1500); expect(new URL(p.url()).pathname, 'the page asked for, not the login page').toBe(to.split('?')[0]); await expect(p.getByLabel('Password')).toHaveCount(0)
     } else { await p.goto(path); await p.waitForTimeout(1500) }
+    if (name.startsWith('voting')) { await p.getByRole('button', { name: 'More', exact: true }).click(); await p.getByRole('menuitem', { name: 'Start a vote with 1 vote each' }).click(); await p.getByRole('button', { name: /^Vote for/ }).click(); await p.waitForTimeout(400) }
     if (name === 'tools') { await p.keyboard.press('p'); await expect(p.getByRole('toolbar', { name: 'Options' })).toBeVisible() } if (name === 'look') await p.getByRole('button', { name: 'Look of the board' }).click()
     const r = await new AxeBuilder({ page: p }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
     expect(r.violations.filter(v => v.impact === 'serious' || v.impact === 'critical').map(v => `${v.id}: ${v.nodes.slice(0, 4).map(n => n.target.join(' ') + ' ' + (n.any[0]?.message ?? '')).join(' | ')}`)).toEqual([])
