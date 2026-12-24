@@ -185,8 +185,8 @@ export class Stage {
     c.fillStyle = P.slate; c.font = `400 12px ${face}`; c.textBaseline = 'alphabetic'; c.textAlign = 'right'; c.fillText(time, o.x + o.w - 12, o.y + o.h / 2 - up + 4); if (o.text && o.h > 50) { c.textAlign = 'left'; c.fillText(shorten(o.text, room + 40, 12, measure), from, o.y + o.h - 9) }
   }
   draw(c: CanvasRenderingContext2D, o: BoardObject) {
-    const faint = this.faint.has(o.id); if (!faint && !turnOf(o)) return this.#draw(c, o)
-    c.save(); if (faint) c.globalAlpha = 0.25; tilt(c, o); this.#draw(c, o); c.restore()
+    const faint = this.faint.has(o.id), a = (o.style?.opacity ?? 100) / 100; if (!faint && a === 1 && !turnOf(o)) return this.#draw(c, o)
+    c.save(); c.globalAlpha *= faint ? 0.25 * a : a; tilt(c, o); this.#draw(c, o); c.restore()
   }
   #draw(c: CanvasRenderingContext2D, o: BoardObject) {
     const z = this.cam.z, P = this.pal, fill = P[o.fill], hand = this.look.hand, lw = lineWidth(o), dash = o.style?.dash ? [3.5 * lw, 2.5 * lw] : []
@@ -205,7 +205,7 @@ export class Stage {
     }
     if (o.type === 'draw') { c.fillStyle = P[strokeOf(o)]; if (o.style?.marker) { c.save(); c.globalAlpha *= 0.4 } c.fill(pathsOf(o, false, () => ({ fill: inkPath(inkPoints(o), lw, o.style?.marker), line: '' })).fill); if (o.style?.marker) c.restore(); return }
     if (o.type === 'table') return this.#table(c, o); if (o.type === 'embed') return this.#card(c, o); if (o.type === 'audio') return this.#sound(c, o)
-    if (o.type === 'image') { const i = this.picture(o.src!); if (i) { c.imageSmoothingQuality = 'high'; c.drawImage(i, o.x, o.y, o.w, o.h) } else { c.fillStyle = P.mist; box(c, o, 4); c.fill() } return }
+    if (o.type === 'image') { const i = this.picture(o.src!); if (i) { const m = o.style?.flip, [cx, cy] = centre(o); c.save(); if (m) { c.translate(cx, cy); c.scale(m.includes('x') ? -1 : 1, m.includes('y') ? -1 : 1); c.translate(-cx, -cy) } c.imageSmoothingQuality = 'high'; c.drawImage(i, o.x, o.y, o.w, o.h); c.restore() } else { c.fillStyle = P.mist; box(c, o, 4); c.fill() } return }
     if (o.type === 'sticky') {
       if (z >= 0.15) { c.fillStyle = 'rgba(23,26,33,.09)'; c.fillRect(o.x + 3, o.y + 5, o.w - 6, o.h) }
       if (fill) { c.fillStyle = fill; c.fillRect(o.x, o.y, o.w, o.h) }

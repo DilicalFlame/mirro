@@ -296,7 +296,7 @@ export class Session {
 
   objects(): BoardObject[] { return listObjects(this.doc) }
   object(id: string): BoardObject | null { const m = objectsOf(this.doc).get(id); return m ? toJson(id, m) : null }
-  create(o: ObjectJson) { const id = newId('o'); this.step({ create: { [id]: o } }); return id }
+  create(o: ObjectJson, id = newId('o')) { this.step({ create: { [id]: o } }); return id }
   close() {
     if (this.#closed) return
     this.#closed = true; clearTimeout(this.#timer); clearTimeout(this.#newsTimer); this.#offs.forEach(f => f()); this.#provider.flushPendingUpdates(); this.#provider.destroy(); this.#ws?.destroy(); void this.#store.destroy()

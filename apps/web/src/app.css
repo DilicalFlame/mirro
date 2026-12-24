@@ -30,6 +30,7 @@ code,.mono{font-family:'IBM Plex Mono',monospace;font-size:12.5px}
 .float{background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:var(--float)}
 kbd{font:500 11.5px 'IBM Plex Mono',monospace;border:1px solid var(--edge);border-radius:4px;padding:1px 6px;background:var(--paper);color:var(--slate);white-space:nowrap}
 .menu{position:fixed;z-index:60;min-width:190px;max-width:min(320px,calc(100vw - 16px));padding:6px;background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:var(--float);max-height:min(420px,80vh);overflow:auto;inset:auto;margin:0;color:inherit}
+.menu:has(> .three){min-width:0}
 .menu [role^=menuitem]{display:flex;align-items:center;gap:9px;width:100%;min-height:32px;padding:5px 9px;border-radius:5px;color:var(--ink);font-weight:400;text-decoration:none}.menu [role^=menuitem]:hover,.menu [role^=menuitem]:focus{background:var(--cobalt-soft);outline:0}.menu.wide{max-width:calc(100vw - 16px);max-height:88vh}.menu [role^=menuitem]:disabled{opacity:.4;cursor:default}.menu .bad{color:var(--bad)}.menu hr{border:0;border-top:1px solid var(--line);margin:6px 0}
 dialog{border:0;padding:0;margin:auto;border-radius:10px;box-shadow:var(--deep);width:min(480px,calc(100vw - 24px));max-height:calc(100dvh - 32px);color:inherit;background:var(--surface)}dialog::backdrop{background:rgba(23,26,33,.38)}
 .dl{padding:22px 24px 24px}.dl>header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}.dl footer{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}

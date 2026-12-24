@@ -13,6 +13,8 @@ A shared whiteboard for retros, brainstorms and system design. Everyone edits at
 - Make tables (`Shift T`) or paste cells from a spreadsheet. Several people can fill in a table, add rows and move columns at the same time.
 - Put web pages on the board (`W`, or paste a link): YouTube, Figma, Google Docs and most others. Nothing is loaded from another site until somebody opens the page. A site that refuses to be shown inside another one, such as Google's search page, is a card that opens in a new tab.
 - Speak, and each idea becomes a note. A recording can stay on the board as a voice note that everybody can play.
+- Keep things together in groups (`Ctrl G`), line them up, space them out or tidy them into a grid, mirror them and make them fainter.
+- Paste a Mermaid flowchart and it is drawn with shapes and lines you can edit.
 - Drop or paste an Excalidraw drawing and it becomes objects you can edit.
 - Present frame by frame, run a timer, and right-click for the rest. Press `?` for every shortcut.
 

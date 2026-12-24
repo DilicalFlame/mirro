@@ -230,6 +230,25 @@ test('Voice: spoken words become notes from the microphone that is shown, on the
   await a.evaluate(() => ((window as any).has = 'unavailable')); const before = await a.evaluate(() => (window as any).recs.length); await a.getByRole('button', { name: 'Voice', exact: true }).click(); await expect(v(a)).toContainText('may send what you say'); expect(await a.evaluate(() => (window as any).recs.length)).toBe(before)
 })
 
+test('Groups and order: kept together, entered, copied, tidied, mirrored and made fainter', async ({ browser }) => {
+  const s = await session(), [x, y, z] = await Promise.all([add(s, { type: 'rect', x: 0, y: 0, w: 100, h: 60, text: 'One' }), add(s, { type: 'rect', x: 160, y: 20, w: 100, h: 60, text: 'Two' }), add(s, { type: 'rect', x: 420, y: 200, w: 100, h: 60, text: 'Three' })]).then(l => l.map(o => o.id)), a = await open(browser, s, 'owner')
+  const all = async () => Object.fromEntries((await objects(s)).map(o => [o.id, o])), bar = a.getByRole('toolbar', { name: 'Selection' }), hit = async (id: string, o: object = {}) => { const p = await at(a, (await all())[id]); await a.mouse.click(p.x, p.y, o) }
+  await hit(x); await a.keyboard.down('Shift'); await hit(y); await a.keyboard.up('Shift'); await a.keyboard.press('Control+g'); await soon(async () => { const o = await all(); return !!o[x].style?.group && o[x].style!.group === o[y].style?.group }).toBe(true)
+  await a.keyboard.press('Escape'); await hit(y); await expect(bar).toContainText('2 selected'); const from = await at(a, (await all())[x]); await drag(a, from, 0, 200); await soon(async () => { const o = await all(); return [o[x].y > 100, o[y].y - o[x].y] }).toEqual([true, 20])
+  // a double click goes in, Escape comes out again
+  const p = await at(a, (await all())[y]); await a.mouse.dblclick(p.x, p.y); await expect(bar).not.toContainText('selected'); await a.keyboard.press('Escape'); await expect(bar).toContainText('2 selected')
+  await a.keyboard.press('Control+d'); await soon(async () => new Set(Object.values(await all()).map(o => o.style?.group)).size).toBe(3); await a.keyboard.press('Control+z'); await soon(async () => Object.keys(await all()).length).toBe(3) // the copy is a group of its own
+  await a.keyboard.press('Control+a'); await bar.getByRole('button', { name: 'Arrange' }).click(); await a.getByRole('menuitem', { name: 'Align right' }).click(); await soon(async () => { const o = await all(); return [o[y].x + 100, o[y].x - o[x].x] }).toEqual([(await all())[z].x + 100, 160]); await a.keyboard.press('Escape')
+  const was = await all(); await a.keyboard.press('Shift+H'); await soon(async () => { const o = await all(); return Math.round(o[x].x - o[y].x) }).toBe(160); expect(was[x].x).toBeLessThan(was[y].x)
+  await bar.getByRole('button', { name: 'Opacity' }).click(); await a.getByRole('menuitemradio', { name: '50 %' }).click(); await soon(async () => (await all())[z].style?.opacity).toBe(50)
+  await a.keyboard.press('Escape'); await hit(x); await a.keyboard.press('Control+Shift+g'); await soon(async () => Object.values(await all()).some(o => o.style?.group)).toBe(false)
+})
+
+test('Mermaid: a pasted flowchart is drawn with real shapes and lines', async ({ browser }) => {
+  const s = await session(), a = await open(browser, s, 'owner'); await a.evaluate(t => { const d = new DataTransfer(); d.setData('text/plain', t); document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })) }, 'flowchart LR\n a[Order] --> b{Paid?}\n b -->|yes| c[(Store)]\n subgraph s [Back office]\n c --> d[Ship]\n end')
+  await soon(async () => { const l = await objects(s); return ['rect', 'connector', 'frame'].map(t => l.filter(o => o.type === t).length) }).toEqual([4, 3, 1]); const l = await objects(s), of = (t: string) => l.find(o => o.text === t)!; expect(of('Paid?').style!.shape).toBe('diamond'); expect(of('Paid?').x).toBeGreaterThan(of('Order').x); expect(of('Ship').frame).toBe(of('Back office').id); expect(l.filter(o => o.type === 'connector').map(o => o.text)).toContain('yes'); await a.keyboard.press('Control+z'); await soon(async () => (await objects(s)).length).toBe(0)
+})
+
 test('Reactions: a viewer can stamp, point and talk without changing the board, and nonsense from a browser is ignored', async ({ browser }) => {
   const s = await session(), [a, v] = await Promise.all([open(browser, s, 'owner'), open(browser, s, 'viewer')]), wrong: string[] = []; a.on('pageerror', e => wrong.push(e.message))
   await v.keyboard.press('e'); await v.mouse.click(600, 300); await v.keyboard.press('l'); await drag(v, { x: 600, y: 400 }, 100, 20); await v.keyboard.press('/'); await v.keyboard.type('Why this one?'); await expect(v.getByLabel('Say something beside your cursor')).toHaveValue('Why this one?'); await v.keyboard.press('Escape'); expect(await objects(s)).toEqual([])

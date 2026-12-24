@@ -1,7 +1,8 @@
 import { flushSync } from 'svelte'
-import { CELL, COLUMN, MARKER, PEN, ROW, SIZE, addLine, address, anchor, beamPath, boundsOf, cellAt, cellKey, centre, connectorPoints, extent, fitRows, freeSpot, fromExcalidraw, fromSheet, gridOf, guess, inkBox, inkPath, inside, lowZ, leaning, moveLine, nextZ, objectsOf, overlaps, reboxed, removal, removeLine, siteOf, sizeLine, spin, tableOf, tableSize, topZ, turnOf, upright, valid, wordsOf, type Box, type ObjectJson, type Patch, type Pt } from '@mirro/board'
+import { CELL, COLUMN, MARKER, PEN, ROW, SIZE, addLine, address, anchor, beamPath, boundsOf, cellAt, cellKey, centre, connectorPoints, extent, fitRows, freeSpot, fromExcalidraw, fromMermaid, fromSheet, gridOf, guess, inkBox, inkPath, inside, lowZ, leaning, mirrored, moveLine, nextZ, objectsOf, overlaps, reboxed, removal, removeLine, siteOf, sizeLine, spin, tableOf, tableSize, topZ, turnOf, upright, valid, wordsOf, type Box, type ObjectJson, type Patch, type Pt } from '@mirro/board'
 import { LIMITS, PALETTE as FIXED, SHAPES, inkOn, isDark, newId, paletteOf, type BoardObject, type End, type ObjectType, type Shape, type Style } from '@mirro/contracts'
 import { api, blob } from '../lib/api.ts'
+import type { Flow } from '@mirro/board'
 import { Pics } from './pics.ts'
 import { calm, first, localKey, plural, toasts, tone, who } from '../lib/app.svelte.ts'
 import { GLYPHS, STAMPS, glyphPaths, pointer } from './glyphs.ts'
@@ -318,7 +319,8 @@ export class Board {
   #clear() { this.#ink = null; if (this.stage.faint.size) { const l = [...this.stage.faint]; this.stage.faint.clear(); l.forEach(i => this.stage.touch(i)) } this.#marquee = this.#ghost = this.#wire = this.#label = this.#target = null; this.#guides = []; this.stage.wake() }
   #double = (e: MouseEvent) => {
     if (!this.s.canEdit || this.mode !== 'select' || (e.target !== this.#el && !(e.target instanceof HTMLCanvasElement))) return
-    const p = this.#pt(e), o = this.stage.hit(...p); if (o?.style?.locked) return; o ? this.begin(o.id, undefined, o.type === 'table' ? cellAt(o, p) : null) : this.note(p, 'click')
+    const p = this.#pt(e), o = this.stage.hit(...p); if (o?.style?.locked) return; const g = o?.style?.group; if (g && this.#entered !== g) { this.#entered = g; this.sel = [o!.id]; return } // the first double click goes into the group
+    o ? this.begin(o.id, undefined, o.type === 'table' ? cellAt(o, p) : null) : this.note(p, 'click')
   }
 
   #panning(e: PointerEvent): Drag {
@@ -327,21 +329,26 @@ export class Board {
   }
   #select(e: PointerEvent, p: Pt, touch: boolean): Drag | null {
     const h = this.#handle(p, touch ? 18 : 0); if (h) return h.start(p)
+    if (this.#entered && this.stage.hit(...p)?.style?.group !== this.#entered) this.#entered = null
     const top = this.stage.hit(...p), o = top?.style?.locked && top.type !== 'frame' ? null : top, add = e.shiftKey || e.ctrlKey || e.metaKey
     if (touch && !(o && this.sel.includes(o.id))) { // one finger pans, a long press or a tap selects
       const pan = this.#panning(e), x = e.clientX, y = e.clientY; let far = false
-      this.#press = setTimeout(() => { if (!far && o) { navigator.vibrate?.(8); this.sel = [...new Set([...this.sel, o.id])]; this.#drag = this.#moving(p, o.id, false) } }, 420)
-      return { move: (v, q) => { if (Math.hypot(v.clientX - x, v.clientY - y) > 8) { far = true; clearTimeout(this.#press) } pan.move(v, q) }, up: () => { if (far) return; this.sel = o ? [o.id] : []; if (o) this.#tap(o.id, p, false) } }
+      this.#press = setTimeout(() => { if (!far && o) { navigator.vibrate?.(8); this.sel = [...new Set([...this.sel, ...this.kin([o.id])])]; this.#drag = this.#moving(p, o.id, false) } }, 420)
+      return { move: (v, q) => { if (Math.hypot(v.clientX - x, v.clientY - y) > 8) { far = true; clearTimeout(this.#press) } pan.move(v, q) }, up: () => { if (far) return; this.sel = o ? this.kin([o.id]) : []; if (o) this.#tap(o.id, p, false) } }
     }
     if (!o) {
       const had = add ? this.sel : []; this.sel = had
-      return { move: (_, q) => { const b = (this.#marquee = { x: Math.min(p[0], q[0]), y: Math.min(p[1], q[1]), w: Math.abs(q[0] - p[0]), h: Math.abs(q[1] - p[1]) }); this.dragging = true; const inBox = this.stage.within(b).filter(o => (o.type === 'frame' ? inside(o, b) && !o.style?.locked : o.type === 'connector' ? inside(extent(o, this.stage.get), b) : overlaps(extent(o, this.stage.get), b) && !o.style?.locked)).map(o => o.id); this.sel = [...new Set([...had, ...inBox])] }, up: () => {} }
+      return { move: (_, q) => { const b = (this.#marquee = { x: Math.min(p[0], q[0]), y: Math.min(p[1], q[1]), w: Math.abs(q[0] - p[0]), h: Math.abs(q[1] - p[1]) }); this.dragging = true; const inBox = this.stage.within(b).filter(o => (o.type === 'frame' ? inside(o, b) && !o.style?.locked : o.type === 'connector' ? inside(extent(o, this.stage.get), b) : overlaps(extent(o, this.stage.get), b) && !o.style?.locked)).map(o => o.id); this.sel = [...new Set([...had, ...this.kin(inBox)])] }, up: () => {} }
     }
-    if (add) { this.sel = this.sel.includes(o.id) ? this.sel.filter(i => i !== o.id) : [...this.sel, o.id]; return null }
-    const was = this.sel.includes(o.id); if (!was) this.sel = [o.id]
+    const all = this.kin([o.id]); if (add) { this.sel = this.sel.includes(o.id) ? this.sel.filter(i => !all.includes(i)) : [...new Set([...this.sel, ...all])]; return null }
+    const was = this.sel.includes(o.id); if (!was) this.sel = all
     return this.#moving(p, o.id, was)
   }
 
+  /** The group somebody went into: there, each object is on its own. */
+  #entered: string | null = null
+  /** These objects, each with the rest of its group. ponytail: groups do not nest, joining two makes one */
+  kin(ids: string[]) { const g = new Set(ids.map(i => this.stage.get(i)?.style?.group).filter(x => x && x !== this.#entered)); if (!g.size) return ids; const s = new Set(ids); for (const o of this.stage.objs.values()) if (g.has(o.style?.group)) s.add(o.id); return [...s] }
   /** The objects a move takes along: the selection, and what is inside a moved frame. */
   #along(ids: string[]) { const s = new Set(ids.filter(i => !this.stage.get(i)?.style?.locked)); for (const o of this.stage.objs.values()) if (o.frame && s.has(o.frame)) s.add(o.id); return [...s].map(i => this.stage.get(i)!).filter(o => o && !(o.type === 'connector' && o.from && o.to)) }
   #moving(p: Pt, id: string, was: boolean): Drag {
@@ -356,7 +363,7 @@ export class Board {
         this.stage.shift([...from].map(([i, f]) => [i, { x: f.x + dx, y: f.y + dy }]))
         if (performance.now() - this.#sent > (from.size > 200 ? 200 : 50)) { this.#sent = performance.now(); write() } // x and y always travel together
       },
-      up: () => { if (!far) { if (was && this.sel.length > 1) this.sel = [id]; else this.#tap(id, p, was); return } write(true); this.#settle([...from.keys()]); this.s.commit(); this.#release(from.keys()) },
+      up: () => { if (!far) { if (was && this.sel.length > 1) this.sel = this.kin([id]); else this.#tap(id, p, was); return } write(true); this.#settle([...from.keys()]); this.s.commit(); this.#release(from.keys()) },
       cancel: () => { if (!far) return; at = [0, 0]; write(); this.s.commit(); this.#release(from.keys()) },
     }
   }
@@ -503,7 +510,7 @@ export class Board {
     const o = this.stage.get(id); if (!o || !joins(o) || !this.s.canEdit) return; this.stopEdit()
     const [dx, dy] = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] }[side], gap = 90, e = extent(o, this.stage.get), [cx, cy] = centre(o), b = { x: Math.round(cx - o.w / 2 + dx * ((e.w + o.w) / 2 + gap)), y: Math.round(cy - o.h / 2 + dy * ((e.h + o.h) / 2 + gap)), w: o.w, h: o.h }, type = ['image', 'text', 'table', 'embed', 'audio'].includes(o.type) ? 'rect' : o.type
     for (let i = 1; i < 60 && this.stage.within(b).some(x => shape(x) && overlaps(extent(x, this.stage.get), b)); i++) { const k = Math.ceil(i / 2) * (i % 2 ? 1 : -1); if (dx) b.y = Math.round(o.y + k * (o.h + 30)); else b.x = Math.round(o.x + k * (o.w + 30)) } // beside the ones already there
-    const { lineage, link, locked, ...style } = o.style ?? {}, n = this.s.create({ type, ...b, fill: type === o.type ? o.fill : 'white', ...(Object.keys(style).length && type === o.type ? { style } : {}), ...this.#in(centre(b)) })
+    const { lineage, link, locked, group, ...style } = o.style ?? {}, n = this.s.create({ type, ...b, fill: type === o.type ? o.fill : 'white', ...(Object.keys(style).length && type === o.type ? { style } : {}), ...this.#in(centre(b)) })
     this.s.create({ type: 'connector', x: b.x, y: b.y, w: 0, h: 0, from: { id, side: 'auto' }, to: { id: n, side: 'auto' }, style: { arrow: 'end', route: this.kit.route } }); this.s.commit(); this.show({ x: b.x - 40, y: b.y - 40, w: b.w + 80, h: b.h + 80 }); this.begin(n)
   }
 
@@ -612,6 +619,21 @@ export class Board {
   }
   #cellBox(o: BoardObject, key: unknown): Box | null { if (o.type !== 'table' || typeof key !== 'string') return null; const [, r, c] = key.split(':'), g = gridOf(o), i = g.cols.findIndex(x => x.id === c), j = g.rows.findIndex(x => x.id === r); return i < 0 || j < 0 ? null : { x: g.xs[i], y: g.ys[j], w: g.xs[i + 1] - g.xs[i], h: g.ys[j + 1] - g.ys[j] } }
 
+  /** Draws a flowchart that came as Mermaid text, with shapes and lines of our own. */
+  async diagram(f: Flow, at: Pt = this.middle()) {
+    const note = toasts.show('Drawing the diagram', { ms: 60_000 })
+    try {
+      const { arrange } = await import('@mirro/board/arrange'), size = (n: Flow['nodes'][number]) => { const l = n.text.split('\n'), w = Math.max(...l.map(t => measure(t, 16, true))), h = l.length * 21, k = n.shape === 'diamond' ? 1.9 : n.type === 'ellipse' || n.shape === 'hexagon' ? 1.45 : 1; return { width: Math.round(Math.min(300, Math.max(n.shape === 'diamond' ? 150 : 120, w * k + 40))), height: Math.round(Math.max(k > 1 ? 90 : 64, h * k + 36)) } }
+      const boxes = await arrange(f.nodes.map(n => ({ id: n.id, ...size(n), group: n.group })), f.edges, f.direction, f.groups.map(g => g.id)), all = boundsOf([...boxes.values()])!, spot = freeSpot({ x: Math.round(at[0] - all.w / 2), y: Math.round(at[1] - all.h / 2), w: all.w, h: all.h }, this.#solid()), put = (b: Box) => ({ x: Math.round(spot.x + b.x - all.x), y: Math.round(spot.y + b.y - all.y), w: Math.round(b.w), h: Math.round(b.h) })
+      const ids = new Map([...f.groups, ...f.nodes].map(x => [x, newId('o')])), of = (id: string) => ids.get(f.nodes.find(n => n.id === id)!)!, made: string[] = []
+      for (const g of f.groups) made.push(this.s.create({ type: 'frame', text: g.text, ...put(boxes.get('g:' + g.id)!) }, ids.get(g)))
+      for (const n of f.nodes) { const id = this.s.create({ type: n.type, text: n.text, ...put(boxes.get(n.id)!), ...(n.shape ? { style: { shape: n.shape } } : {}), ...(n.group ? { frame: ids.get(f.groups.find(g => g.id === n.group)!) } : {}) }, ids.get(n)); if (!n.group) made.push(id) }
+      const back = (e: Flow['edges'][number]) => { const [p, q] = [boxes.get(e.from)!, boxes.get(e.to)!]; return f.direction === 'right' ? (q.x + q.w <= p.x ? 's' : 'auto') : q.y + q.h <= p.y ? 'e' : 'auto' } // a line that returns goes round the outside
+      for (const e of f.edges) if (e.from !== e.to) this.s.create({ type: 'connector', x: 0, y: 0, w: 0, h: 0, text: e.text, from: { id: of(e.from), side: back(e) }, to: { id: of(e.to), side: back(e) }, style: { arrow: e.arrow, route: 'elbow', ...(e.dash ? { dash: true } : {}), ...(e.wide ? { width: 2 } : {}) } })
+      this.s.commit(); this.pick('select'); this.sel = made; this.reveal(made, 0); toasts.show(`Drew ${plural(f.nodes.length, 'shape')} from Mermaid`)
+    } catch (e) { toasts.fail(e) } toasts.drop(note)
+  }
+
   /* ---------- pages from elsewhere ---------- */
   /** Puts a page on the board and opens it for the person who added it. False when it is no address. */
   embed(text: string, at?: Pt) {
@@ -695,13 +717,25 @@ export class Board {
   remove(ids = this.sel) { if (!ids.length || !this.s.canEdit) return; const on = ids.filter(i => !this.stage.get(i)?.style?.locked); this.s.edit(removal(this.stage.objs.values(), this.stage.get, on)); this.sel = [] }
   restyle(style: Partial<Style>) { this.s.edit({ patch: Object.fromEntries(this.picked().map(o => { const n: any = { ...o.style, ...style }; for (const k in n) if (n[k] == null) delete n[k]; const patch: any = { style: n }; if (o.type === 'text') Object.assign(patch, taller(o, Math.ceil(labelOf({ ...o, style: n }).height))); return [o.id, patch] })) }) }
   #shift(moves: Map<string, Pt>) { const patch: Patch = {}; for (const [id, [dx, dy]] of moves) for (const o of this.#along([id])) if (!patch[o.id]) patch[o.id] = { x: Math.round(o.x + dx), y: Math.round(o.y + dy) }; return patch }
-  align(how: 'left' | 'middle' | 'top' | 'row' | 'column') {
-    const l = this.picked().filter(o => o.type !== 'connector' && !o.style?.locked).map(o => ({ id: o.id, ...boxOf(extent(o, this.stage.get)) })), b = boundsOf(l), m = new Map<string, Pt>(); if (!b || l.length < 2) return
+  /** Lines things up, spaces them out, or puts them in a grid. A group counts as one thing. */
+  align(how: 'left' | 'middle' | 'right' | 'top' | 'level' | 'bottom' | 'row' | 'column' | 'grid') {
+    const sets = new Map<string, BoardObject[]>(); for (const o of this.picked()) if (o.type !== 'connector' && !o.style?.locked) { const k = o.style?.group && o.style.group !== this.#entered ? 'g ' + o.style.group : o.id; sets.set(k, [...(sets.get(k) ?? []), o]) }
+    const l = [...sets].map(([id, s]) => ({ id, ...boundsOf(s.map(o => boxOf(extent(o, this.stage.get))))! })), b = boundsOf(l), m = new Map<string, Pt>(); if (!b || l.length < 2) return
     if (how === 'row' || how === 'column') { const k = how === 'row' ? 'x' : 'y', s = how === 'row' ? 'w' : 'h', a = [...l].sort((p, q) => p[k] - q[k]), gap = (b[s] - a.reduce((n, o) => n + o[s], 0)) / (a.length - 1); let at = b[k]; for (const o of a) { m.set(o.id, how === 'row' ? [at - o.x, 0] : [0, at - o.y]); at += o[s] + gap } }
-    else for (const o of l) m.set(o.id, how === 'left' ? [b.x - o.x, 0] : how === 'top' ? [0, b.y - o.y] : [b.x + b.w / 2 - o.x - o.w / 2, 0])
-    this.s.edit({ patch: this.#shift(m) })
+    else if (how === 'grid') { // in reading order, one cell as large as the largest
+      const n = Math.ceil(Math.sqrt(l.length)), W = Math.max(...l.map(o => o.w)) + 24, H = Math.max(...l.map(o => o.h)) + 24, high = Math.max(...l.map(o => o.h)) / 2
+      const rows: (typeof l)[] = []; for (const o of [...l].sort((p, q) => p.y - q.y)) { const r = rows.at(-1); r && o.y - r[0].y < high ? r.push(o) : rows.push([o]) }
+      rows.flatMap(r => r.sort((p, q) => p.x - q.x)).forEach((o, i) => m.set(o.id, [b.x + (i % n) * W - o.x, b.y + Math.floor(i / n) * H - o.y]))
+    } else for (const o of l) m.set(o.id, how === 'left' ? [b.x - o.x, 0] : how === 'right' ? [b.x + b.w - o.x - o.w, 0] : how === 'top' ? [0, b.y - o.y] : how === 'bottom' ? [0, b.y + b.h - o.y - o.h] : how === 'level' ? [0, b.y + b.h / 2 - o.y - o.h / 2] : [b.x + b.w / 2 - o.x - o.w / 2, 0])
+    this.s.edit({ patch: this.#shift(new Map([...m].flatMap(([k, d]) => sets.get(k)!.map(o => [o.id, d] as [string, Pt])))) })
   }
-  group() { const l = this.picked().filter(shape), b = this.box(l); if (!b) return; const id = this.s.create({ type: 'frame', x: Math.round(b.x - 24), y: Math.round(b.y - 24), w: Math.round(b.w + 48), h: Math.round(b.h + 48), text: 'Group' }); this.s.step({ patch: Object.fromEntries(l.map(o => [o.id, { frame: id }])) }); this.s.commit(); this.sel = [id]; this.begin(id) }
+  /** Keeps things together from now on. */
+  group() { const l = this.picked().filter(o => !o.style?.locked); if (l.length < 2 || !this.s.canEdit) return; this.#entered = null; this.restyle({ group: newId('g') }) }
+  ungroup() { if (!this.grouped) return; this.#entered = null; this.restyle({ group: undefined }) }
+  get grouped() { return this.picked().some(o => o.style?.group) }
+  /** As in a mirror: across, or upside down. */
+  flip(k: 'x' | 'y') { const l = this.#along(this.sel), ids = new Set(l.map(o => o.id)); if (!l.length || !this.s.canEdit) return; this.stopEdit(); for (const o of this.stage.objs.values()) if (o.type === 'connector' && o.from && o.to && ids.has(o.from.id) && ids.has(o.to.id)) l.push(o); this.s.edit({ patch: mirrored(l, k, this.stage.get) }) }
+  frameUp() { const l = this.picked().filter(shape), b = this.box(l); if (!b) return; const id = this.s.create({ type: 'frame', x: Math.round(b.x - 24), y: Math.round(b.y - 24), w: Math.round(b.w + 48), h: Math.round(b.h + 48), text: 'Group' }); this.s.step({ patch: Object.fromEntries(l.map(o => [o.id, { frame: id }])) }); this.s.commit(); this.sel = [id]; this.begin(id) }
   stack(front: boolean) { const l = this.picked(); if (!l.length) return; const patch: Patch = {}; if (front) { let z = topZ(this.s.doc); for (const o of l.sort((a, b) => (a.z < b.z ? -1 : 1))) patch[o.id] = { z: (z = nextZ(z)) } } else { let all: { z: string }[] = this.objects(); for (const o of l.sort((a, b) => (a.z > b.z ? -1 : 1))) { const z = lowZ(all); patch[o.id] = { z }; all = [{ z }] } } this.s.edit({ patch }) }
   nudge(dx: number, dy: number) { if (!this.sel.length) return; this.s.step({ patch: this.#shift(new Map(this.sel.map(i => [i, [dx, dy] as Pt]))) }); clearTimeout(this.#nudge); this.#nudge = setTimeout(() => { this.#settle(this.#along(this.sel).map(o => o.id)); this.s.commit() }, 400) }
   selectAll() { this.sel = this.objects().filter(o => !o.style?.locked).map(o => o.id) }
@@ -709,13 +743,13 @@ export class Board {
   /* ---------- copies ---------- */
   #carry() { const ids = new Set(this.#along(this.sel).map(o => o.id)); for (const i of this.sel) ids.add(i); for (const o of this.stage.objs.values()) if (o.type === 'connector' && o.from && o.to && ids.has(o.from.id) && ids.has(o.to.id)) ids.add(o.id); return [...ids].map(i => this.s.object(i)!).filter(Boolean).sort((a, b) => (a.z < b.z ? -1 : 1)) }
   #place(list: BoardObject[], dx: number, dy: number) {
-    const id = new Map(list.map(o => [o.id, newId('o')])), create: Record<string, ObjectJson> = {}, end = (e?: End) => (e && id.has(e.id) ? { ...e, id: id.get(e.id)! } : undefined)
-    for (const o of list) { const { id: old, by, at, created_by, z, ...rest } = o, pts = o.type === 'connector' ? connectorPoints(o, i => list.find(x => x.id === i) ?? this.stage.get(i)) : null; create[id.get(old)!] = { ...rest, ...(pts ? { x: pts[0][0], y: pts[0][1], w: pts[pts.length - 1][0] - pts[0][0], h: pts[pts.length - 1][1] - pts[0][1] } : {}), x: Math.round((pts ? pts[0][0] : o.x) + dx), y: Math.round((pts ? pts[0][1] : o.y) + dy), from: end(o.from), to: end(o.to), frame: o.frame ? id.get(o.frame) ?? (this.stage.objs.has(o.frame) ? o.frame : undefined) : undefined } }
+    const id = new Map(list.map(o => [o.id, newId('o')])), sets = new Map<string, string>(), own = (s?: Style) => { if (!s?.group) return s; if (!sets.has(s.group)) sets.set(s.group, newId('g')); return { ...s, group: sets.get(s.group) } }, create: Record<string, ObjectJson> = {}, end = (e?: End) => (e && id.has(e.id) ? { ...e, id: id.get(e.id)! } : undefined)
+    for (const o of list) { const { id: old, by, at, created_by, z, ...rest } = o, pts = o.type === 'connector' ? connectorPoints(o, i => list.find(x => x.id === i) ?? this.stage.get(i)) : null; create[id.get(old)!] = { ...rest, style: own(rest.style), ...(pts ? { x: pts[0][0], y: pts[0][1], w: pts[pts.length - 1][0] - pts[0][0], h: pts[pts.length - 1][1] - pts[0][1] } : {}), x: Math.round((pts ? pts[0][0] : o.x) + dx), y: Math.round((pts ? pts[0][1] : o.y) + dy), from: end(o.from), to: end(o.to), frame: o.frame ? id.get(o.frame) ?? (this.stage.objs.has(o.frame) ? o.frame : undefined) : undefined } }
     this.s.edit({ create }); this.sel = Object.keys(create).filter(i => !create[i].frame || !create[create[i].frame!]); return create
   }
   /** Colours and lines of one object, for others. */
   #manner: { fill: string; style: Partial<Style> } | null = null
-  copyStyle() { const o = this.picked()[0]; if (!o) return; const { stroke, width, dash, bold, size, align } = o.style ?? {}; this.#manner = { fill: o.fill, style: { stroke, width, dash, bold, size, align } }; toasts.show('Style copied', { ms: 2000 }) }
+  copyStyle() { const o = this.picked()[0]; if (!o) return; const { stroke, width, dash, bold, size, align, opacity } = o.style ?? {}; this.#manner = { fill: o.fill, style: { stroke, width, dash, bold, size, align, opacity } }; toasts.show('Style copied', { ms: 2000 }) }
   get hasStyle() { return !!this.#manner }
   pasteStyle() { const m = this.#manner; if (!m || !this.s.canEdit) return; this.s.edit({ patch: Object.fromEntries(this.picked().map(o => { const style: any = { ...o.style, ...m.style }; for (const k in style) if (style[k] == null) delete style[k]; return [o.id, { style, ...(FILLED.includes(o.type) && m.fill !== 'none' ? { fill: m.fill } : {}) }] })) }) }
   lock(on: boolean) { this.restyle({ locked: on || undefined }); if (on) this.sel = [] }
@@ -723,7 +757,7 @@ export class Board {
     e.preventDefault(); if (this.#touch.size || !this.s.ready || this.slide !== null) return
     const r = this.#el.getBoundingClientRect(), key = !(e as PointerEvent).pointerType && !e.clientX && !e.clientY, b = this.box(this.picked()) // Shift F10 opens it at the selection
     if (key) { const [x, y] = b ? this.stage.toScreen(b.x + b.w / 2, b.y + b.h / 2) : [r.width / 2, r.height / 2]; this.menu = { x: r.left + x, y: r.top + y }; return }
-    this.stopEdit(); const p = this.#pt(e), o = this.stage.hit(...p); this.#at = p; if (!o) this.sel = []; else if (!this.sel.includes(o.id)) this.sel = [o.id]; if (o?.type === 'table') { const at = cellAt(o, p); if (at) this.cell = { id: o.id, ...at } } this.menu = { x: e.clientX, y: e.clientY }
+    this.stopEdit(); const p = this.#pt(e), o = this.stage.hit(...p); this.#at = p; if (!o) this.sel = []; else if (!this.sel.includes(o.id)) this.sel = this.kin([o.id]); if (o?.type === 'table') { const at = cellAt(o, p); if (at) this.cell = { id: o.id, ...at } } this.menu = { x: e.clientX, y: e.clientY }
   }
   /** Copy and paste from a menu: the browser may ask first. */
   async copyNow() { if (!this.sel.length) return; const l = this.#carry(); this.#own = JSON.stringify(l); this.#clip = 0; await navigator.clipboard.writeText(l.map(wordsOf).filter(Boolean).join('\n')).catch(() => {}) }
@@ -751,6 +785,7 @@ export class Board {
     e.preventDefault()
     if (raw) { this.#paste1(raw, from); return }
     if (text.startsWith('{') && /"excalidraw/.test(text.slice(0, 300))) { void this.excalidraw(text, this.#at ?? this.middle()); return }
+    if (/^(```|graph|flowchart|---|%%)/i.test(text.trim())) { const f = fromMermaid(text); if (f) { void this.diagram(f, this.#at ?? undefined); return } }
     if (/^https?:\/\/\S+$/i.test(text.trim()) && this.embed(text, this.#at ?? undefined)) return
     const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean), at = this.#at ?? this.middle(); lines.length > 10 ? (this.many = { lines: lines.slice(0, 1000), at }) : this.notes(lines, at)
   }
@@ -770,11 +805,11 @@ export class Board {
       if (e.altKey && k === 'c') return go(() => this.copyStyle()); if (e.altKey && k === 'v') return go(() => this.pasteStyle())
       if (e.key.startsWith('Arrow') && one && edit) return go(() => this.grow(one, ({ ArrowLeft: 'w', ArrowRight: 'e', ArrowUp: 'n', ArrowDown: 's' } as const)[e.key as 'ArrowLeft']))
       if (k === 'z') return go(() => (e.shiftKey ? this.s.redo() : this.s.undo())); if (k === 'y') return go(() => this.s.redo())
-      if (k === 'd') return go(() => this.duplicate()); if (k === 'a') return go(() => edit && this.selectAll()); if (k === 'g') return go(() => edit && this.group())
+      if (k === 'd') return go(() => this.duplicate()); if (k === 'a') return go(() => edit && this.selectAll()); if (k === 'g') return go(() => edit && (e.altKey ? this.frameUp() : e.shiftKey ? this.ungroup() : this.group()))
       if (k === '=' || k === '+') return go(() => this.zoom(1.25)); if (k === '-') return go(() => this.zoom(0.8)); if (k === '0') return go(() => this.zoomTo(1)); return
     }
     if (e.key === ' ') { if (inUi) return; return go(() => { this.#space = true; this.#look() }) }
-    if (e.key === 'Escape') { if (this.#drag) { this.#drag.cancel?.(); this.#drag = null; this.#clear(); this.dragging = false } else if (this.comment) this.comment = null; else if (this.tool !== 'select') this.pick('select'); else if (this.follow) this.follow = null; else { this.sel = []; this.#el.focus({ preventScroll: true }) } this.#look(); return }
+    if (e.key === 'Escape') { if (this.#drag) { this.#drag.cancel?.(); this.#drag = null; this.#clear(); this.dragging = false } else if (this.comment) this.comment = null; else if (this.tool !== 'select') this.pick('select'); else if (this.follow) this.follow = null; else if (this.#entered && this.sel.length) { this.#entered = null; this.sel = this.kin(this.sel) } else { this.sel = []; this.#el.focus({ preventScroll: true }) } this.#look(); return }
     if (e.shiftKey && (e.code === 'Digit1' || k === '1' || k === '!')) return go(() => this.fitAll()); if (e.shiftKey && (e.code === 'Digit2' || k === '@')) return go(() => this.fitSel())
     if (inUi && (e.key === 'Enter' || e.key.startsWith('Arrow'))) return
     if (e.key.startsWith('Arrow')) { const n = e.shiftKey ? 64 : 8, d = ({ ArrowLeft: [-n, 0], ArrowRight: [n, 0], ArrowUp: [0, -n], ArrowDown: [0, n] } as any)[e.key]; return go(() => (this.sel.length && edit ? this.nudge(d[0], d[1]) : this.stage.pan(d[0] * 5, d[1] * 5))) }
@@ -782,8 +817,9 @@ export class Board {
     if (e.altKey) return
     if (e.key === '/' && this.s.synced) return go(() => { this.spot = this.#at ? this.#atScreen : [this.stage.w / 2, this.stage.h / 2]; this.say('') })
     if (k === 'l') return go(() => this.pick('laser')); if (k === 'e') return go(() => this.pick('stamp'))
-    if (k === 'm' && this.s.role !== 'viewer') return go(() => this.pick('comment')); if (k === 'h') return go(() => this.pick('hand'))
+    if (k === 'm' && this.s.role !== 'viewer') return go(() => this.pick('comment')); if (k === 'h' && !(e.shiftKey && edit && this.sel.length)) return go(() => this.pick('hand'))
     if (!edit) return
+    if (e.shiftKey && this.sel.length && (k === 'h' || k === 'v')) return go(() => this.flip(k === 'h' ? 'x' : 'y'))
     if (k === 'n') return go(() => { const v = this.stage.view(), p = this.#at; this.note(p && p[0] > v.x && p[0] < v.x + v.w && p[1] > v.y && p[1] < v.y + v.h ? p : this.middle(), 'key') })
     if (k === 'i') return go(() => this.pickFile(this.#at ?? undefined)); if (k === 'p' && e.shiftKey) return go(() => this.pick('marker')); if (k === 't' && e.shiftKey) return go(() => this.pick('table')); if (k === 'w') return go(() => this.pick('embed'))
     const t = ({ v: 'select', p: 'pen', x: 'eraser', d: 'diamond', r: 'rect', o: 'ellipse', t: 'text', c: 'connector', f: 'frame' } as Record<string, Tool>)[k]; if (t) return go(() => this.pick(t))
