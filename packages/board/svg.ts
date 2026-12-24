@@ -79,7 +79,7 @@ export function toSvg(list: BoardObject[], opt: { box?: Box; background?: boolea
     else if (o.type === 'sticky') { out.push(`<rect x="${f(o.x + 3)}" y="${f(o.y + 5)}" width="${f(o.w - 6)}" height="${f(o.h)}" rx="2" fill="#171A21" fill-opacity=".08"/><rect ${r} rx="2" fill="${colour(o.fill)}"${o.fill === 'white' ? ` stroke="${P.edge}"` : ''}/>`); say(o) }
     else if (o.type === 'draw') out.push(`<path d="${inkPath(inkPoints(o), lw, o.style?.marker)}" fill="${P[strokeOf(o)]}"${o.style?.marker ? ' fill-opacity=".4"' : ''}/>`)
     else if (o.type === 'image') { const src = opt.image?.(o.src!); out.push(src ? `<image ${r} preserveAspectRatio="none" href="${esc(src)}"/>` : `<rect ${r} rx="4" fill="${P.mist}"/>`) }
-    else if ((o.type === 'rect' || o.type === 'ellipse') && (hand || o.style?.shape)) { const s = shapePath(o, hand); if (hand && o.fill !== 'none') out.push(`<path d="${s.fill}" fill="${colour(o.fill)}"/>`); out.push(`<path d="${s.line}" fill="${hand ? 'none' : colour(o.fill)}" ${edge}/>`); say(o) }
+    else if ((o.type === 'rect' || o.type === 'ellipse') && (hand || o.style?.shape)) { const s = shapePath(o, hand); if (o.fill !== 'none') out.push(`<path d="${s.fill}" fill="${colour(o.fill)}"/>`); out.push(`<path d="${s.line}" fill="none" ${edge}/>`); say(o) }
     else if (o.type === 'rect') { out.push(`<rect ${r} rx="8" fill="${colour(o.fill)}" ${edge}/>`); say(o) }
     else if (o.type === 'ellipse') { out.push(`<ellipse cx="${f(o.x + o.w / 2)}" cy="${f(o.y + o.h / 2)}" rx="${f(o.w / 2)}" ry="${f(o.h / 2)}" fill="${colour(o.fill)}" ${edge}/>`); say(o) }
     else if (o.type === 'text') say(o)
