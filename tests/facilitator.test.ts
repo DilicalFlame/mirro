@@ -6,7 +6,8 @@ import * as Y from 'yjs'
 /* The facilitator's fixed set of twelve inputs. What it says is a matter of taste; what is checked here is what must hold
    whatever it says. Runs on the fixed answers; with a key, `AI_FAKE=0 pnpm test facilitator` asks the real model. */
 process.env.AI_FAKE ??= '1'; process.env.AI_FAKE_MS = '0'
-const { arrange, cluster, diagram, honest, settle, summary } = await import('../apps/worker/kinds.ts')
+const { arrange } = await import('../packages/board/arrange.ts')
+const { cluster, diagram, honest, settle, summary } = await import('../apps/worker/kinds.ts')
 const live = process.env.AI_FAKE === '0', doc = () => new Y.Doc(); let n = 0
 const board = (texts: string[]) => { const d = doc(); apply(d, 'ana', { create: Object.fromEntries(texts.map((text, i) => ['o_' + n++, { type: 'sticky' as const, x: (i % 5) * 180, y: Math.floor(i / 5) * 170, text }])) }); return d }
 const ctx = (objects: BoardObject[], input: object) => ({ objects, input, people: ['Ana Rao', 'Ben Okafor'], threads: [], stage: async () => {}, usage: { model: '', input: 0, output: 0, ms: 0, repairs: 0 }, signal: new AbortController().signal, today: '24 December' }) as any
@@ -61,3 +62,4 @@ test('forty shapes with a cycle and lonely ones are laid out without overlap, in
   for (const x of l.slice(0, 8)) expect(x.x >= g.x && x.y >= g.y && x.x + x.w <= g.x + g.w && x.y + x.h <= g.y + g.h).toBe(true)
 })
 afterAll(() => { if (live) console.log('answered by the real model') })
+test('a loop begins at the first thing named', async () => { const n = (id: string) => ({ id, width: 100, height: 60 }), at = await arrange(['a', 'b', 'c'].map(n), [{ from: 'a', to: 'b' }, { from: 'b', to: 'c' }, { from: 'c', to: 'a' }], 'right'); expect(at.get('a')!.x).toBeLessThan(at.get('b')!.x); expect(at.get('b')!.x).toBeLessThan(at.get('c')!.x) })
