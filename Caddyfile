@@ -1,0 +1,42 @@
+# PUBLIC_URL decides: http://localhost is served plainly, https://your.domain gets its certificate by itself.
+{$PUBLIC_URL} {
+	encode zstd gzip
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		Content-Security-Policy "frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
+		Permissions-Policy "microphone=(self), camera=(), geolocation=()"
+		-Server
+	}
+	handle /sync* {
+		reverse_proxy sync-1:4000 sync-2:4000 {
+			lb_policy least_conn
+			lb_try_duration 5s
+			health_uri /healthz
+			health_interval 2s
+		}
+	}
+	@api path /api/* /healthz /readyz
+	handle @api {
+		reverse_proxy api-1:3000 api-2:3000 {
+			lb_try_duration 5s
+			health_uri /healthz
+			health_interval 2s
+			flush_interval -1
+		}
+	}
+	@landing path / /static/*
+	handle @landing {
+		root * /srv/landing
+		header Cache-Control "public, max-age=300"
+		file_server
+	}
+	handle {
+		root * /srv/web
+		@built path /assets/*
+		header Cache-Control no-cache
+		header @built Cache-Control "public, max-age=31536000, immutable"
+		try_files {path} /index.html
+		file_server
+	}
+}

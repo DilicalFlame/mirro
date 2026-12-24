@@ -1,0 +1,48 @@
+name: CI
+on: { push: { branches: [main] }, pull_request: {} }
+permissions: { contents: read }
+concurrency: { group: "${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.28.0 git /repo --redact
+  types:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+  # All four kinds of test, against the images that would be deployed.
+  stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Settings for this run
+        run: |
+          { echo PUBLIC_URL=http://localhost; echo AI_FAKE=1; echo EVAL_HOOKS=1
+            for k in POSTGRES_PASSWORD TICKET_SECRET INTERNAL_KEY; do echo "$k=$(openssl rand -hex 32)"; done; } > .env
+      - run: docker compose up -d --build --wait
+      - run: docker compose exec -T api-1 node db/smoke.ts
+      - name: Document, contract and facilitator
+        run: BASE=http://localhost pnpm test
+      - name: Storm, with a sync instance stopped in the middle
+        run: BASE=http://localhost KILL="docker compose stop sync-1" pnpm test:storm && docker compose start sync-1
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Browsers
+        run: BASE=http://localhost pnpm test:e2e
+      - if: failure()
+        run: docker compose logs --tail 200
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: playwright, path: .playwright, include-hidden-files: true }

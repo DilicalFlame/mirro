@@ -1,0 +1,58 @@
+# The whole system on one machine: docker compose up -d --build. Settings come from .env (see .env.example).
+name: mirro
+x-app: &app
+  image: ${REGISTRY:-}mirro:${TAG:-latest}
+  build: { context: ., target: app }
+  init: true
+  restart: always
+  stop_grace_period: 20s
+  depends_on: { migrate: { condition: service_completed_successfully }, redis: { condition: service_started } }
+x-env: &env
+  PUBLIC_URL: ${PUBLIC_URL:-http://localhost}
+  DATABASE_URL: postgres://mirro:${POSTGRES_PASSWORD:?set it in .env, see .env.example}@postgres:5432/mirro
+  REDIS_URL: redis://redis:6379
+  TICKET_SECRET: ${TICKET_SECRET:?set it in .env, see .env.example}
+  INTERNAL_KEY: ${INTERNAL_KEY:?set it in .env, see .env.example}
+  EVAL_HOOKS: ${EVAL_HOOKS:-0}
+x-health: &health { interval: 5s, timeout: 3s, retries: 6, start_period: 10s }
+services:
+  caddy:
+    image: ${REGISTRY:-}mirro-web:${TAG:-latest}
+    build: { context: ., target: web }
+    restart: always
+    environment: { PUBLIC_URL: "${PUBLIC_URL:-http://localhost}" }
+    ports: ["80:80", "443:443"]
+    volumes: ["caddy:/data"]
+  migrate:
+    <<: *app
+    command: node db/migrate.ts
+    environment: *env
+    restart: on-failure
+    depends_on: { postgres: { condition: service_healthy } }
+  api-1: &api
+    <<: *app
+    command: node apps/api/index.ts
+    environment: { <<: *env, INSTANCE: api-1 }
+    healthcheck: { <<: *health, test: ["CMD", "node", "-e", "fetch('http://localhost:3000/healthz').then(r=>process.exit(+!r.ok),()=>process.exit(1))"] }
+  api-2: { <<: *api, environment: { <<: *env, INSTANCE: api-2 } }
+  sync-1: &sync
+    <<: *app
+    command: node apps/sync/index.ts
+    environment: { <<: *env, INSTANCE: sync-1 }
+    healthcheck: { <<: *health, test: ["CMD", "node", "-e", "fetch('http://localhost:4000/healthz').then(r=>process.exit(+!r.ok),()=>process.exit(1))"] }
+  sync-2: { <<: *sync, environment: { <<: *env, INSTANCE: sync-2 } }
+  worker:
+    <<: *app
+    command: node apps/worker/index.ts
+    environment: { <<: *env, ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}", AI_MODEL: "${AI_MODEL:-claude-sonnet-5-6}", AI_FAKE: "${AI_FAKE:-0}" } # the only service that gets the key
+  postgres:
+    image: postgres:18
+    restart: always
+    environment: { POSTGRES_USER: mirro, POSTGRES_DB: mirro, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set it in .env, see .env.example}" }
+    volumes: ["pg:/var/lib/postgresql"]
+    healthcheck: { <<: *health, test: ["CMD", "pg_isready", "-U", "mirro", "-d", "mirro", "-h", "localhost"] }
+  redis:
+    image: redis:8
+    command: redis-server --maxmemory-policy noeviction
+    restart: always
+volumes: { caddy: {}, pg: {} }
