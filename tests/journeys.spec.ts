@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
-import { add, at, drag, list, objects, open, ready, rest, session, soon } from './browser.ts'
+import { add, at, base, drag, list, objects, open, ready, rest, session, soon } from './browser.ts'
 
 test('J1 share link: a guest writes a note with the keyboard alone, and leaves when the link is turned off', async ({ browser }) => {
   const s = await session(), link = await rest(s.owner_token, 'POST', `/boards/${s.board_id}/links`, { role: 'editor' }), p = await (await browser.newContext()).newPage()
@@ -99,7 +99,37 @@ test('Export: PNG, SVG and PDF are made on the device', async ({ browser }) => {
   }
 })
 
-for (const [name, path] of Object.entries({ login: '/login', signup: '/signup', status: '/status', evaluation: '/eval', landing: '/', boards: 'w', members: 'w/members', settings: 'w/settings', notifications: '/notifications', account: '/account', board: 'b', comments: 'b?panel=comments', facilitator: 'b?panel=ai', share: 'b?share=1', export: 'b?export=1', history: 'b/history' }))
+test('Live cursors: they move with a person, stay when the pointer leaves, and lead to people outside the view', async ({ browser }) => {
+  const s = await session(), [a, b] = await Promise.all([open(browser, s, 'owner'), open(browser, s, 'editor')])
+  // how solid the cursor's middle is on the other screen; both start with the same view
+  const ink = (x: number, y: number) => a.evaluate(([x, y]) => { const c = document.querySelectorAll<HTMLCanvasElement>('.cv canvas')[1], r = c.getBoundingClientRect(), d = c.width / r.width; return c.getContext('2d')!.getImageData((x + 6 - r.left) * d, (y + 9 - r.top) * d, 1, 1).data[3] }, [x, y])
+  await b.mouse.move(400, 300); await soon(() => ink(400, 300)).toBe(255)
+  await b.mouse.move(700, 500, { steps: 6 }); await soon(() => ink(700, 500)).toBe(255); expect(await ink(400, 300)).toBe(0) // the last place arrives, and nothing is left behind
+  await b.mouse.move(700, 20); await soon(() => ink(700, 500)).toBeLessThan(200); await a.waitForTimeout(600); expect(await ink(700, 500)).toBeGreaterThan(60) // over the header: dimmed, still there
+  const chip = a.getByRole('button', { name: /^Go to Editor/ }); await b.mouse.move(700, 500); for (let i = 0; i < 3; i++) await b.mouse.wheel(900, 0); await chip.click(); await expect(chip).toHaveCount(0)
+  await b.close(); await expect(a.getByRole('button', { name: '1 people here' })).toBeVisible()
+})
+
+test('Sharing: a board owner lets people in by email and by request, without the workspace', async ({ browser }) => {
+  const key = Math.random().toString(36).slice(2), person = async (name: string) => {
+    const c = await browser.newContext(), p = await c.newPage(), email = `${name}.${key}@test.invalid`.toLowerCase(), post = async (path: string, data: object) => { const r = await c.request.post(base + '/api' + path, { headers: { origin: base }, data }); expect(r.ok(), path).toBe(true); return r.json() }
+    await post('/auth/signup', { name, email, password: 'a fine long password' }); return { p, email, post }
+  }
+  const [ana, ben, cy] = await Promise.all(['Ana', 'Ben', 'Cy'].map(person)), w = await ana.post('/workspaces', { name: 'Studio ' + key }), board = await ana.post(`/workspaces/${w.id}/boards`, { title: 'Launch plan' }), dan = `dan.${key}@test.invalid`
+  await cy.p.goto('/b/' + board.id); await cy.p.getByRole('button', { name: 'Ask for access' }).click(); await expect(cy.p.getByText('This page opens by itself')).toBeVisible()
+  // from the list of boards, one person with an account and one without
+  await ana.p.goto('/w/' + w.slug); await ana.p.getByRole('button', { name: 'More for Launch plan' }).click(); await ana.p.getByRole('menuitem', { name: 'Share' }).click()
+  const box = ana.p.getByLabel('Add people by email or name'); await box.fill('Nobody'); await box.press('Enter'); await expect(ana.p.getByRole('alert')).toContainText('full email address')
+  await box.fill(`${ben.email}, ${dan}`); await box.press('Enter'); const row = ana.p.getByRole('listitem').filter({ hasText: dan }); await expect(row).toContainText('has not joined yet'); await expect(ana.p.getByRole('dialog').getByText(ben.email)).toBeVisible()
+  await ana.p.getByRole('button', { name: 'Allow', exact: true }).click(); await ready(cy.p) // let in while the page is open
+  await ben.p.goto('/login'); await expect(ben.p).toHaveURL(/\/shared$/); await ben.p.getByRole('link', { name: 'Launch plan' }).last().click(); await ready(ben.p); await ben.p.keyboard.press('n'); await ben.p.keyboard.type('From Ben'); await ben.p.keyboard.press('Escape'); await expect(list(cy.p).getByText('From Ben')).toBeAttached()
+  await row.getByRole('button', { name: 'Copy link' }).click(); await expect(ana.p.getByText(`Invite link for ${dan} copied`).first()).toBeVisible()
+  const url = await ana.p.evaluate(() => navigator.clipboard.readText()), d = await (await browser.newContext()).newPage(); await d.goto(new URL(url).pathname); await d.getByRole('button', { name: 'Accept and continue' }).click(); await d.getByLabel('Your name').fill('Dan'); await expect(d.getByLabel('Email')).toHaveValue(dan); await d.locator('#pw').fill('a fine long password'); await d.getByRole('button', { name: 'Create account' }).click(); await ready(d); expect(new URL(d.url()).pathname).toBe('/b/' + board.id)
+  // and out again
+  await ana.p.getByRole('button', { name: 'Role of Ben' }).click(); await ana.p.getByRole('menuitem', { name: 'Remove from this board' }).click(); await expect(ben.p.getByText('You cannot open this board')).toBeVisible()
+})
+
+for (const [name, path] of Object.entries({ login: '/login', signup: '/signup', status: '/status', evaluation: '/eval', landing: '/', boards: 'w', members: 'w/members', settings: 'w/settings', notifications: '/notifications', shared: '/shared', account: '/account', board: 'b', comments: 'b?panel=comments', facilitator: 'b?panel=ai', share: 'b?share=1', export: 'b?export=1', history: 'b/history' }))
   test(`Accessibility: ${name}`, async ({ browser }) => {
     const p = await (await browser.newContext({ reducedMotion: 'reduce' })).newPage()
     if (!['login', 'signup', 'status', 'evaluation', 'landing'].includes(name)) {
