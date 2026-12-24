@@ -160,12 +160,12 @@ export class Board {
   /** Strokes being drawn, and reactions. All of it comes from other browsers, so each part is checked. */
   #extras(p: Peer, now: number) {
     const k = p.ink, had = this.#inks.get(p.client)
-    if (k && typeof k.id === 'string' && Array.isArray(k.p) && k.p.length < 2000 && k.p.every(Number.isFinite) && k.n >= 0) {
+    if (k && typeof k.id === 'string' && Array.isArray(k.p) && k.p.length < 2000 && k.p.every(Number.isFinite) && Number.isInteger(k.n) && k.n >= 0) {
       const i = had?.id === k.id ? had : { id: k.id, pts: [] as Pt[], c: String(k.c), w: Math.min(3, Math.max(1, k.w | 0)), m: !!k.m, seen: now }
       if (k.n <= i.pts.length && i.pts.length < 20_000) { i.pts.length = k.n; for (let j = 0; j + 1 < k.p.length; j += 2) i.pts.push([k.p[j], k.p[j + 1]]) } i.seen = now; this.#inks.set(p.client, i)
     } else if (had) this.#inks.delete(p.client)
     const last = this.#popped.get(p.client), n = p.pop?.n ?? 0; this.#popped.set(p.client, n)
-    if (last !== undefined && n !== last && STAMPS.includes(p.pop!.e) && Number.isFinite(p.pop!.x) && Number.isFinite(p.pop!.y)) this.#burst(p.pop!.e, p.pop!.x, p.pop!.y)
+    if (last !== undefined && n !== last && STAMPS.includes(p.pop?.e as string) && Number.isFinite(p.pop!.x) && Number.isFinite(p.pop!.y)) this.#burst(p.pop!.e, p.pop!.x, p.pop!.y)
   }
   #burst(e: string, x: number, y: number) { this.#pops.push({ e, x, y, t: performance.now() }); if (this.#pops.length > 40) this.#pops.shift(); this.stage.wake() }
   /** A reaction floats up on every screen. People who can edit leave the stamp behind. */
@@ -615,7 +615,7 @@ export class Board {
     this.#pops = this.#pops.filter(p => now - p.t < 1500); for (const p of this.#pops) { busy = true; const t = (now - p.t) / 1500, n = calm() ? 1 : 6; for (let i = 0; i < n; i++) { const s = n === 1 ? 0 : t, turn = i * 2.4; c.save(); c.globalAlpha = Math.min(1, (1 - t) * 2); c.translate(p.x + Math.sin(turn + s * 5) * (14 + i * 6) * px * (0.3 + s), p.y - (1 - (1 - s) ** 2) * (60 + i * 17) * px); c.rotate(Math.sin(turn + s * 6) * 0.3); c.font = `${(20 + (i % 3) * 7) * px}px ${SANS}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(p.e, 0, 0); c.restore() } }
     if (this.s.synced) for (const k of this.#cur.values()) {
       if (this.#chase(k, now)) busy = true
-      const col = person(k.p.colour), light = k.p.colour === 'canary', tool = k.p.tool ?? 'select', g = GLYPHS[tool], emoji = !g && STAMPS.includes(tool), said = typeof k.p.chat === 'string' ? k.p.chat.slice(0, 120) : '', name = first(k.p.name), age = now - k.t, off = k.p.cursor?.off ? 0.45 : 1
+      const col = person(k.p.colour), light = k.p.colour === 'canary', tool = String(k.p.tool ?? 'select'), g = Object.hasOwn(GLYPHS, tool) ? GLYPHS[tool] : undefined, emoji = !g && STAMPS.includes(tool), said = typeof k.p.chat === 'string' ? k.p.chat.slice(0, 120) : '', name = first(k.p.name), age = now - k.t, off = k.p.cursor?.off ? 0.45 : 1
       c.save(); c.globalAlpha = off; c.translate(k.sx, k.sy); c.scale(px, px)
       // the tool they are holding, with its working end exactly where they point
       const rimmed = light ? FIXED.ink : '#fff', [body, more] = glyphPaths(g ? tool : 'select'), at = (g ?? GLYPHS.select).at; c.lineJoin = c.lineCap = 'round'; c.shadowColor = 'rgba(23,26,33,.3)'; c.shadowBlur = 5 * st.dpr; c.shadowOffsetY = 1.5 * st.dpr
