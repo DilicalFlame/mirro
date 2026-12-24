@@ -101,6 +101,10 @@ const role = z.enum(ROLES), given = z.enum(['viewer', 'commenter', 'editor'])
 const name = z.string().trim().min(1, 'Enter a name').max(80, 'Use 80 characters or fewer')
 const email = z.string().trim().toLowerCase().pipe(z.email('Enter a full email address'))
 const mentions = z.array(z.string().max(64)).max(20).optional()
+// a style value that is not known is left out, like an unknown field
+const maybe = <T extends z.ZodType>(t: T) => t.optional().catch(undefined)
+const style = z.object({ shape: maybe(z.enum(SHAPES)), stroke: maybe(z.enum(STROKES)), width: maybe(z.union([z.literal(1), z.literal(2), z.literal(3)])), marker: maybe(z.boolean()), arrow: maybe(z.enum(['end', 'both', 'none'])), route: maybe(z.enum(['elbow', 'straight', 'curve'])), dash: maybe(z.boolean()), bold: maybe(z.boolean()), align: maybe(z.enum(['left', 'center'])), size: maybe(z.number().min(8).max(200)), link: maybe(z.string().max(2000).regex(/^https?:\/\//i)), locked: maybe(z.boolean()) })
+const pts = z.array(z.number().int().min(0).max(10_000)).min(4).max(LIMITS.points), src = z.string().regex(/^f_[0-9a-f]{32}$/)
 export const http = {
   signup: z.object({ name, email, password: z.string().min(10, 'Use at least 10 characters').max(200) }),
   login: z.object({ email: z.string().trim().toLowerCase(), password: z.string().max(200) }),
@@ -117,8 +121,8 @@ export const http = {
   star: z.object({ starred: z.boolean() }),
   access: z.object({ role: given, message: z.string().max(500).optional() }),
   // unknown fields are dropped, sizes default by type: a create never fails on a harmless difference
-  object: z.object({ id: z.string().regex(/^[\w-]{1,64}$/).optional(), type: z.enum(OBJECT_TYPES), x: num, y: num, w: num.optional(), h: num.optional(), text: z.string().max(LIMITS.text).optional(), fill: z.enum(FILLS).optional(), frame: z.string().max(64).nullable().optional(), from: end.optional(), to: end.optional() }),
-  objectPatch: z.object({ x: num, y: num, w: num, h: num, text: z.string().max(LIMITS.text), fill: z.enum(FILLS), z: z.string().regex(/^[0-9A-Za-z]{1,200}$/), frame: z.string().max(64).nullable(), from: end, to: end }).partial(),
+  object: z.object({ id: z.string().regex(/^[\w-]{1,64}$/).optional(), type: z.enum(OBJECT_TYPES), x: num, y: num, w: num.optional(), h: num.optional(), text: z.string().max(LIMITS.text).optional(), fill: z.enum(FILLS).optional(), frame: z.string().max(64).nullable().optional(), from: end.optional(), to: end.optional(), style: style.optional(), pts: pts.optional(), src: src.optional() }),
+  objectPatch: z.object({ x: num, y: num, w: num, h: num, text: z.string().max(LIMITS.text), fill: z.enum(FILLS), z: z.string().regex(/^[0-9A-Za-z]{1,200}$/), frame: z.string().max(64).nullable(), from: end, to: end, style }).partial(),
   link: z.object({ role: given, expires_at: z.iso.datetime().nullable().optional() }),
   join: z.object({ name: name.optional() }),
   named: z.object({ name }),

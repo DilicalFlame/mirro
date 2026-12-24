@@ -217,3 +217,11 @@ test('pictures belong to their board: checked by their bytes, copied with it, an
   expect((await get(other.owner_token, s.board_id)).status).toBe(404)
   const copy = await call(s.owner_token, 'POST', `/api/boards/${s.board_id}/duplicate`, {}); expect(copy.status).toBe(201); expect((await get(s.owner_token, copy.body.id)).status).toBe(200)
 })
+
+test('shapes, strokes and pictures can be made over REST, and a style that is not known is left out', async () => {
+  const s = await evalSession(), O = `/api/boards/${s.board_id}/objects`, make = (o: object) => call(s.editor_token, 'POST', O, { x: 0, y: 0, ...o })
+  const r = await make({ type: 'rect', style: { shape: 'diamond', stroke: 'green', width: 9, link: 'javascript:alert(1)', other: 1 } }); expect(r.status).toBe(201); expect(r.body.style).toEqual({ shape: 'diamond', stroke: 'green' })
+  expect((await make({ type: 'draw', pts: [0, 0, 10_000, 10_000] })).body.pts).toEqual([0, 0, 10_000, 10_000]); expect((await make({ type: 'image', src: 'f_' + 'a'.repeat(32) })).status).toBe(201)
+  expect((await make({ type: 'draw' })).status).toBe(400); expect((await make({ type: 'image', src: '../secret' })).status).toBe(400)
+  expect((await call(s.editor_token, 'PATCH', `${O}/${r.body.id}`, { style: { shape: 'star' } })).body.style).toEqual({ shape: 'star' })
+})
