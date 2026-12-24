@@ -69,8 +69,6 @@ export class Board {
   /** Pages this person has opened, and the one that takes the pointer. Nothing is loaded from another site before somebody asks for it. */
   live = $state.raw<string[]>([])
   using = $state<string | null>(null)
-  /** Addresses whose site does not let itself be shown here. */
-  refused = $state.raw<ReadonlySet<string>>(new Set())
   #asked = new Map<string, Promise<boolean>>()
   /** The voice note that plays. */
   playing = $state.raw<{ id: string; on: boolean; at: number } | null>(null)
@@ -638,8 +636,8 @@ export class Board {
   /** Puts a page on the board and opens it for the person who added it. False when it is no address. */
   embed(text: string, at?: Pt) {
     const link = address(text); if (!link || !this.s.canEdit) return false
-    const { w, h, src } = siteOf(link, location.origin), p = at ?? this.middle(), spot = freeSpot({ x: Math.round(p[0] - w / 2), y: Math.round(p[1] - h / 2), w, h }, this.#solid())
-    const id = this.s.create({ type: 'embed', ...spot, style: { link }, ...this.#in(centre(spot)) }); this.s.commit(); this.pick('select'); this.sel = [id]; if (src) void this.allows(link).then(ok => { if (ok) this.live = [...this.live, id] }); this.show(spot); void this.preview(id); return true
+    const { w, h } = siteOf(link, location.origin), p = at ?? this.middle(), spot = freeSpot({ x: Math.round(p[0] - w / 2), y: Math.round(p[1] - h / 2), w, h }, this.#solid())
+    const id = this.s.create({ type: 'embed', ...spot, style: { link }, ...this.#in(centre(spot)) }); this.s.commit(); this.pick('select'); this.sel = [id]; if (this.shows(link)) void this.#reach(id, link).then(ok => { if (ok && this.stage.get(id)?.style?.link === link) this.live = [...this.live, id] }); this.show(spot); void this.preview(id); return true
   }
   /** The page's name and picture, for everybody. Not an entry in undo: it belongs to adding the page. */
   async preview(id: string) {
@@ -674,18 +672,44 @@ export class Board {
   async use(id: string) {
     const o = this.stage.get(id); if (o?.type !== 'embed') return; const link = o.style!.link!
     if (!this.shows(link)) { open(link, '_blank', 'noopener,noreferrer'); return }
-    if (!(await this.allows(link)) || !this.stage.get(id)) return // the card now says so, and offers a tab
+    if (!(await this.#reach(id, link)) || this.stage.get(id)?.style?.link !== link) return // the card now says so, and offers a tab
     this.stopEdit(); if (!this.live.includes(id)) this.live = [...this.live, id]; this.using = id; if (this.s.canEdit) this.sel = [id]
   }
+  /** Copies of pages whose sites refuse to be framed, by card: our server fetched them, so nobody is signed in there. `trail` is the way back. */
+  copies = $state.raw<Readonly<Record<string, { html: string; url: string; trail: string[] }>>>({})
+  /** The card that waits for its page. */
+  loading = $state<string | null>(null)
+  /** Pages of which not even a copy shows anything. */
+  hollow = $state.raw<ReadonlySet<string>>(new Set())
+  async #reach(id: string, link: string) { if (this.copies[id] && this.live.includes(id)) return true; this.loading = id; try { return (await this.allows(link)) || (await this.turnTo(id, link)) } finally { if (this.loading === id) this.loading = null } }
+  /** Shows a copy of the page at `url` on a card: its own page, one that a link in it leads to, or the one before. */
+  async turnTo(id: string, url: string, back = false): Promise<boolean> {
+    const was = this.copies[id], link = this.stage.get(id)?.style?.link, to = address(url); if (!to || !link) return false; this.loading = id
+    try {
+      const r = await api<{ html: string | null; url: string }>('GET', '/page?url=' + encodeURIComponent(to)); if (this.stage.get(id)?.style?.link !== link) return false
+      if (r.html === null) { if (was) toasts.show('This page does not open on the board', { actions: [{ label: 'Open in a new tab', run: () => void open(to, '_blank', 'noopener,noreferrer') }] }); else this.#hollow(link); return false }
+      this.copies = { ...this.copies, [id]: { html: r.html, url: r.url, trail: !was ? [] : back ? was.trail.slice(0, -1) : [...was.trail, was.url].slice(-30) } }; return true
+    } catch (e) { toasts.fail(e); return false } finally { if (this.loading === id) this.loading = null }
+  }
+  /** The person sees that a page stays empty, though its site told our server otherwise. */
+  refuse(id: string) { const link = this.stage.get(id)?.style?.link; if (!link) return; this.#asked.set(link, Promise.resolve(false)); this.shut(id); void this.use(id) }
+  #hollow(link: string) { this.hollow = new Set([...this.hollow, link]) }
+  /** What a copy says about itself. It is a stranger's page: nothing in here is trusted. */
+  heard(id: string, m: unknown) {
+    const c = this.copies[id], link = this.stage.get(id)?.style?.link; if (!c || !link || typeof m !== 'object' || !m) return
+    if ('go' in m && typeof m.go === 'string') { if (this.loading !== id) void this.turnTo(id, m.go) }
+    else if ('form' in m) toasts.show('This form only works on the site itself', { detail: 'Nothing was sent.', actions: [{ label: 'Open in a new tab', run: () => void open(c.url, '_blank', 'noopener,noreferrer') }] })
+    else if ('seen' in m && typeof m.seen === 'number' && m.seen < 60 && !c.trail.length) { this.shut(id); this.#hollow(link) } // an empty shell, which its scripts would have filled
+  }
   /** Whether a page can be shown here, as far as is known. */
-  shows(link: string) { return !!siteOf(link, location.origin).src && !this.refused.has(link) }
+  shows(link: string) { try { return new URL(link).origin !== location.origin && !this.hollow.has(link) } catch { return false } }
   /** Asks our server, because a browser does not tell a page why a frame stayed empty. */
   allows(link: string): Promise<boolean> {
     const { src, ask } = siteOf(link, location.origin); if (!src || !ask) return Promise.resolve(!!src)
-    let p = this.#asked.get(link); if (!p) { p = api('GET', '/frame?url=' + encodeURIComponent(src)).then(r => { if (!r.ok) this.refused = new Set([...this.refused, link]); return r.ok }, () => { this.#asked.delete(link); return true }); this.#asked.set(link, p) }
+    let p = this.#asked.get(link); if (!p) { p = api('GET', '/frame?url=' + encodeURIComponent(src)).then(r => r.ok, () => { this.#asked.delete(link); return true }); this.#asked.set(link, p) }
     return p
   }
-  shut(id: string) { this.live = this.live.filter(i => i !== id); this.using = null }
+  shut(id: string) { this.live = this.live.filter(i => i !== id); this.using = null; const { [id]: _, ...rest } = this.copies; this.copies = rest }
 
   /* ---------- voice notes ---------- */
   #player: HTMLAudioElement | null = null; #sounds = new Map<string, string>()
