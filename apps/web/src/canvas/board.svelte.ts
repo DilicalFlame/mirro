@@ -68,6 +68,9 @@ export class Board {
   /** Pages this person has opened, and the one that takes the pointer. Nothing is loaded from another site before somebody asks for it. */
   live = $state.raw<string[]>([])
   using = $state<string | null>(null)
+  /** Addresses whose site does not let itself be shown here. */
+  refused = $state.raw<ReadonlySet<string>>(new Set())
+  #asked = new Map<string, Promise<boolean>>()
   /** Changes while something is dragged, for what lies on the canvas. */
   moved = $state(0)
   openThread: (id: string) => void = () => {}
@@ -612,10 +615,23 @@ export class Board {
   embed(text: string, at?: Pt) {
     const link = address(text); if (!link || !this.s.canEdit) return false
     const { w, h, src } = siteOf(link, location.origin), p = at ?? this.middle(), spot = freeSpot({ x: Math.round(p[0] - w / 2), y: Math.round(p[1] - h / 2), w, h }, this.#solid())
-    const id = this.s.create({ type: 'embed', ...spot, style: { link }, ...this.#in(centre(spot)) }); this.s.commit(); this.pick('select'); this.sel = [id]; if (src) this.live = [...this.live, id]; this.show(spot); return true
+    const id = this.s.create({ type: 'embed', ...spot, style: { link }, ...this.#in(centre(spot)) }); this.s.commit(); this.pick('select'); this.sel = [id]; if (src) void this.allows(link).then(ok => { if (ok) this.live = [...this.live, id] }); this.show(spot); return true
   }
   /** Opens a page where it lies, and hands it the pointer. One that cannot be shown here opens in a tab. */
-  use(id: string) { const o = this.stage.get(id); if (o?.type !== 'embed') return; if (!siteOf(o.style!.link!, location.origin).src) { open(o.style!.link, '_blank', 'noopener,noreferrer'); return } this.stopEdit(); if (!this.live.includes(id)) this.live = [...this.live, id]; this.using = id; if (this.s.canEdit) this.sel = [id] }
+  async use(id: string) {
+    const o = this.stage.get(id); if (o?.type !== 'embed') return; const link = o.style!.link!
+    if (!this.shows(link)) { open(link, '_blank', 'noopener,noreferrer'); return }
+    if (!(await this.allows(link)) || !this.stage.get(id)) return // the card now says so, and offers a tab
+    this.stopEdit(); if (!this.live.includes(id)) this.live = [...this.live, id]; this.using = id; if (this.s.canEdit) this.sel = [id]
+  }
+  /** Whether a page can be shown here, as far as is known. */
+  shows(link: string) { return !!siteOf(link, location.origin).src && !this.refused.has(link) }
+  /** Asks our server, because a browser does not tell a page why a frame stayed empty. */
+  allows(link: string): Promise<boolean> {
+    const { src, ask } = siteOf(link, location.origin); if (!src || !ask) return Promise.resolve(!!src)
+    let p = this.#asked.get(link); if (!p) { p = api('GET', '/frame?url=' + encodeURIComponent(link)).then(r => { if (!r.ok) this.refused = new Set([...this.refused, link]); return r.ok }, () => { this.#asked.delete(link); return true }); this.#asked.set(link, p) }
+    return p
+  }
   shut(id: string) { this.live = this.live.filter(i => i !== id); this.using = null }
 
   #spoken: string[] = []

@@ -237,6 +237,10 @@ test('a table is made from rows of text, a web page from its address, and wrong 
   expect((await make({ type: 'embed', style: { link: 'https://example.com' } })).status).toBe(201)
   for (const bad of [{ type: 'embed' }, { type: 'embed', style: { link: 'javascript:alert(1)' } }, { type: 'table', cells: [] }, { type: 'table', cells: [['x'.repeat(1001)]] }, { type: 'table', cells: Array(101).fill(['a']) }]) expect((await make(bad)).status, JSON.stringify(bad).slice(0, 80)).toBe(400)
 })
+test('asking whether a page can be shown: signed in, and only for web addresses', async () => {
+  const s = await evalSession(), ask = (t: string | null, u: string) => call(t, 'GET', '/api/frame?url=' + encodeURIComponent(u)); expect((await ask(null, 'https://a.test')).status).toBe(401); expect((await ask(s.viewer_token, 'javascript:alert(1)')).status).toBe(400)
+  expect((await ask(s.viewer_token, 'https://localhost/')).body).toEqual({ ok: true }) // never asked, so nothing is learnt from the answer
+})
 test('voting: secret until it ends, counted by the server, and open to commenters', async () => {
   const s = await evalSession(), V = `/api/boards/${s.board_id}/votes`, put = (t: string, id: string, object_id: string, n: number) => call(t, 'PUT', `${V}/${id}`, { object_id, n })
   expect((await call(s.commenter_token, 'POST', V, { each: 3 })).status).toBe(403); const started = await call(s.editor_token, 'POST', V, { each: 3 }), id = started.body.round.id; expect(started.status).toBe(201); expect((await call(s.owner_token, 'POST', V, { each: 1 })).status).toBe(409)

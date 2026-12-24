@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import * as Y from 'yjs'
+import { framed, isPublic, mayFrame } from '../apps/api/frame.ts'
 import { FILLS, GRIDS, PALETTE, PLAIN, SHAPES, STROKES, THEMES, contrast, inkOn, paletteOf, type BoardObject, type ThemeId } from '@mirro/contracts'
 import { address, addLine, cellAt, fitRows, fromSheet, gridOf, moveLine, removeLine, roughly, siteOf, sizeLine, wordsOf, upright, reboxed, leaning, extent, anchor, apply, applyRun, boundsOf, clusterLayout, combine, complete, connectorPoints, difference, docFrom, flipRun, fromExcalidraw, guess, inkBox, inkPoints, insideOutline, listObjects, lookOf, objectsOf, outline, overlaps, removal, revert, template, toSvg, valid } from '@mirro/board'
 
@@ -179,4 +180,13 @@ test('web pages: the address to show, and none that could run a script', () => {
   expect(at('https://example.com/a')).toBe('https://example.com/a'); expect(at('http://example.com/')).toBeNull(); expect(at('https://mirro.example/b/x')).toBeNull(); expect(at('https://youtube.com.evil.test/watch?v=dQw4w9WgXcQ')).toBe('https://youtube.com.evil.test/watch?v=dQw4w9WgXcQ')
   expect(address('example.com/x')).toBe('https://example.com/x'); for (const bad of ['', 'two words', 'javascript:alert(1)', 'data:text/html,x', 'https://user@bank.test', 'hello']) expect(address(bad), bad).toBeNull()
   const e = (link?: string, type = 'embed') => valid({ ...complete({ type: type as any, x: 0, y: 0, style: link ? { link } : undefined }, 'x', 'a0'), id: 'e' }); expect(e('https://example.com')).toBe(true); expect(e()).toBe(false); expect(e('javascript:alert(1)')).toBe(false); expect(e('javascript:alert(1)', 'sticky')).toBe(false); expect(e(undefined, 'sticky')).toBe(true)
+})
+test('web pages: who allows being shown, and no question ever goes into our own network', async () => {
+  const own = 'https://mirro.example', csp = (v: string | string[]) => mayFrame({ 'content-security-policy': v, 'x-frame-options': 'DENY' }, own)
+  for (const v of ['SAMEORIGIN', 'deny', 'SAMEORIGIN, SAMEORIGIN']) expect(mayFrame({ 'x-frame-options': v }, own), v).toBe(false); for (const v of [undefined, 'ALLOWALL', 'allow-from https://a.test']) expect(mayFrame({ 'x-frame-options': v }, own), v).toBe(true)
+  for (const v of ['frame-ancestors *', "default-src 'none'; frame-ancestors https:", 'frame-ancestors a.test https://mirro.example', 'frame-ancestors mirro.example:443', 'frame-ancestors *.example']) expect(csp(v), v).toBe(true)
+  for (const v of ["frame-ancestors 'none'", "frame-ancestors 'self'", 'frame-ancestors', 'frame-ancestors *.mirro.example', 'frame-ancestors https://mirro.example:8443', "frame-ancestors *, frame-ancestors 'self'", "default-src 'self'"]) expect(csp(v), v).toBe(false); expect(csp(['frame-ancestors *', "frame-ancestors 'none'"])).toBe(false)
+  for (const ip of ['127.0.0.1', '10.1.2.3', '172.20.0.5', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '255.255.255.255', '::1', '::', 'fe80::1', 'fd00::1', '::ffff:127.0.0.1', '::ffff:8.8.8.8', '64:ff9b::7f00:1', '2002:7f00:1::', '2001:0:1::1', 'x']) expect(isPublic(ip), ip).toBe(false)
+  for (const ip of ['8.8.8.8', '172.32.0.1', '2606:4700::1111']) expect(isPublic(ip), ip).toBe(true)
+  let hits = 0; const { createServer } = await import('node:net'), s = createServer(c => { hits++; c.destroy() }); await new Promise<void>(r => s.on('error', () => r()).listen(443, '127.0.0.1', r)); try { for (const u of ['https://127.0.0.1/', 'https://localhost/', 'https://2130706433/', 'https://[::ffff:127.0.0.1]/']) expect(await framed(u, own), u).toBe(true); expect(hits).toBe(0) } finally { s.close() }
 })

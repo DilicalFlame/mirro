@@ -11,7 +11,7 @@ A shared whiteboard for retros, brainstorms and system design. Everyone edits at
 - Turn anything with the round handle at its lower left corner. It catches at every 45 degrees, and Shift gives steps of 15.
 - Vote on what is there: 1, 3 or 5 votes each, secret until somebody shows the results. Commenters can vote too.
 - Make tables (`Shift T`) or paste cells from a spreadsheet. Several people can fill in a table, add rows and move columns at the same time.
-- Put web pages on the board (`W`, or paste a link): YouTube, Figma, Google Docs and most others. Nothing is loaded from another site until somebody opens the page.
+- Put web pages on the board (`W`, or paste a link): YouTube, Figma, Google Docs and most others. Nothing is loaded from another site until somebody opens the page. A site that refuses to be shown inside another one, such as Google's search page, is a card that opens in a new tab.
 - Drop or paste an Excalidraw drawing and it becomes objects you can edit.
 - Present frame by frame, run a timer, and right-click for the rest. Press `?` for every shortcut.
 
@@ -101,7 +101,7 @@ KILL="docker compose stop sync-1" BASE=http://localhost pnpm test:storm    # and
 - Pictures need a connection to be added: up to 5 MB each and 300 a board, kept in Postgres. An older version in the history is shown in the board's present look.
 - When two people type in the same table cell, the last one wins. Other text is merged letter by letter.
 - The API can make a table with its cells, but not change them afterwards.
-- Some sites refuse to be shown inside another page. An open page lies above everything else on the board.
+- An open page lies above everything else on the board.
 - In drawings from Excalidraw, the colours become the nearest ones here.
 - Across a workspace, search matches board titles. The text of notes is searched inside an open board.
 

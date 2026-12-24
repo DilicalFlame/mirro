@@ -203,6 +203,12 @@ test('Web pages: a pasted link becomes a card, nothing is loaded before somebody
   await a.mouse.click(now.x, now.y); await a.getByRole('button', { name: 'Close page' }).click(); await expect(mine).toHaveCount(0); await a.getByRole('button', { name: 'Rename' }).click(); await a.keyboard.type('Launch film'); await a.keyboard.press('Enter'); await soon(async () => (await o()).text).toBe('Launch film')
 })
 
+test('Web pages: a site that refuses to be shown is a card that says so and opens in a tab', async ({ browser }) => {
+  const s = await session(), a = await open(browser, s, 'owner'), v = await open(browser, s, 'viewer'); for (const p of [a, v]) { await p.route('**/api/frame?*', r => r.fulfill({ json: { ok: false } })); await p.context().route('https://refuses.test/**', r => r.fulfill({ contentType: 'text/html', body: 'there' })) }
+  await a.keyboard.press('w'); await a.getByLabel('Address of the page').fill('refuses.test'); await a.keyboard.press('Enter'); await expect(a.getByText('refuses.test does not allow other sites')).toBeVisible(); await expect(a.locator('iframe')).toHaveCount(0); await expect(a.getByRole('button', { name: 'Open here' })).toHaveCount(0)
+  await v.keyboard.press('Shift+1'); const [tab] = await Promise.all([v.context().waitForEvent('page'), v.getByRole('button', { name: 'Open refuses.test in a new tab' }).click()]); await expect(tab).toHaveURL('https://refuses.test/'); await expect(v.locator('iframe')).toHaveCount(0)
+})
+
 test('Reactions: a viewer can stamp, point and talk without changing the board, and nonsense from a browser is ignored', async ({ browser }) => {
   const s = await session(), [a, v] = await Promise.all([open(browser, s, 'owner'), open(browser, s, 'viewer')]), wrong: string[] = []; a.on('pageerror', e => wrong.push(e.message))
   await v.keyboard.press('e'); await v.mouse.click(600, 300); await v.keyboard.press('l'); await drag(v, { x: 600, y: 400 }, 100, 20); await v.keyboard.press('/'); await v.keyboard.type('Why this one?'); await expect(v.getByLabel('Say something beside your cursor')).toHaveValue('Why this one?'); await v.keyboard.press('Escape'); expect(await objects(s)).toEqual([])

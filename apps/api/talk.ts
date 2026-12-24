@@ -2,8 +2,9 @@ import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { Queue } from 'bullmq'
 import { LIMITS, http, newId, type BoardObject, type Job, type Thread } from '@mirro/contracts'
-import { wordsOf } from '@mirro/board'
-import { E, Oops, body, cur, idFor, missing, need, notify, page, paged, peopleOf, signedIn, sql, sub, sync, toBoard, toUser, tooLow, unread, type Board, type C, type Env } from './core.ts'
+import { address as webAddress, wordsOf } from '@mirro/board'
+import { framed } from './frame.ts'
+import { E, Oops, body, cur, idFor, missing, need, notify, page, paged, peopleOf, signedIn, sql, sub, sync, toBoard, toUser, tooLow, unread, type Board, type C, type Env, SITE, hash, limit, redis } from './core.ts'
 
 /* ---------- comments ---------- */
 const commentJson = sql`json_build_object('id', c.id, 'body', c.body, 'mentions', c.mentions, 'created_at', c.created_at, 'edited_at', c.edited_at, 'author', case when u.id is null then null else json_build_object('id', u.id, 'name', u.name, 'colour', u.colour) end)`
@@ -72,6 +73,12 @@ export const comments = new Hono<Env>()
 const streams = new Map<string, Set<(e: string) => void>>()
 sub.subscribe('user:events').catch(() => {})
 sub.on('message', (_, raw) => { const m = JSON.parse(raw); streams.get(m.user)?.forEach(send => send(JSON.stringify(m.event))) })
+/** Whether a page can be shown on a board. Asked once an hour for each address, whoever asks. */
+export const frames = new Hono<Env>().use(signedIn).get('/frame', async c => {
+  const link = webAddress(c.req.query('url') ?? ''); if (!link) throw new Oops(400, 'invalid', 'This is not a web address.')
+  const k = 'frame:' + hash(link), had = await redis.get(k).catch(() => null); if (had) return c.json({ ok: had === '1' })
+  await limit('frame:' + c.get('user').id, 60, 60); const ok = await framed(link, SITE); await redis.set(k, ok ? '1' : '0', 'EX', 3600).catch(() => {}); return c.json({ ok })
+})
 export const notifications = new Hono<Env>()
   .use('*', signedIn)
   .get('/notifications', async c => {

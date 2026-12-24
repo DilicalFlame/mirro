@@ -1,5 +1,5 @@
 /* Pages from elsewhere on a board. Many sites have a second address made for being shown inside another page. */
-export type Site = { name: string; /** what to load, or null when it can only be opened in a tab */ src: string | null; w: number; h: number }
+export type Site = { name: string; /** what to load, or null when it can only be opened in a tab */ src: string | null; w: number; h: number; /** an ordinary page, which may refuse to be shown inside another one */ ask?: true }
 /** The strip on top that names the page, and the room around it, which leaves the handles free. */
 export const STRIP = 34, RIM = 6
 const video = (name: string, src: string): Site => ({ name, src, w: 480 + 2 * RIM, h: 270 + STRIP + RIM })
@@ -26,5 +26,5 @@ export function siteOf(link: string, own = ''): Site {
   if (host === 'open.spotify.com') { const at = part.findIndex(x => /^(track|album|playlist|episode|show|artist)$/.test(x)); if (at >= 0 && part[at + 1]) return { name: 'Spotify', src: `https://open.spotify.com/embed/${part[at]}/${part[at + 1]}`, w: 400, h: (part[at] === 'track' || part[at] === 'episode' ? 152 : 352) + STRIP + RIM } }
   if (host === 'codepen.io' && part[1] === 'pen' && part[2]) return { name: 'CodePen', src: `https://codepen.io/${part[0]}/embed/${part[2]}?default-tab=result`, w: 560, h: 400 }
   // this application inside itself could reach out of its frame, and a plain http page does not load in a secure one
-  return { name: host, src: u.protocol === 'https:' && u.origin !== own ? u.href : null, w: 560, h: 400 }
+  return { name: host, src: u.protocol === 'https:' && u.origin !== own ? u.href : null, w: 560, h: 400, ask: true }
 }
