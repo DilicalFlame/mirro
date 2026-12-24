@@ -35,7 +35,7 @@ export class Board {
   #el!: HTMLElement; #keep = false; #opened = false; #offs: (() => void)[] = []; #drag: Drag | null = null; #space = false; #at: Pt | null = null; #atScreen: Pt = [0, 0]
   #touch = new Map<number, Pt>(); #pinch: { d: number; z: number } | null = null; #press: any
   #marquee: Box | null = null; #guides: Guide[] = []; #label: { text: string; x: number; y: number } | null = null; #ghost: Box | null = null; #wire: ObjectJson | null = null; #target: { id: string; side?: string } | null = null
-  #flash = new Map<string, { until: number; colour: string }>(); #cur = new Map<number, { x: number; y: number; fx: number; fy: number; t: number; p: Peer }>(); #glide = new Map<string, { fx: number; fy: number; t: number; ms: number }>()
+  #flash = new Map<string, { until: number; colour: string }>(); #cur = new Map<number, { x: number; y: number; sx: number; sy: number; t: number; f: number; p: Peer }>(); #glide = new Map<string, { fx: number; fy: number; t: number; ms: number }>()
   #fresh: { id: string; by: 'key' | 'click' } | null = null; #sent = 0; #nudge: any; #cam: any; #last = { cursor: 0, view: 0 }; #move: { to: Camera; from: Camera; t: number } | null = null; #clip = 0
 
   constructor(s: Session) {
@@ -51,14 +51,14 @@ export class Board {
 
   attach(el: HTMLElement, base: HTMLCanvasElement, live: HTMLCanvasElement) {
     this.#el = el; const st = (this.stage = new Stage(base, live)); st.drawLive = c => this.#live(c)
-    st.onCamera = () => { this.view = { ...st.cam, w: st.w, h: st.h }; clearTimeout(this.#cam); this.#cam = setTimeout(() => localStorage.setItem('mirro:cam:' + localKey(this.me, this.s.id), JSON.stringify(st.cam)), 400); this.#shareView() }
+    st.onCamera = () => { this.view = { ...st.cam, w: st.w, h: st.h }; clearTimeout(this.#cam); this.#cam = setTimeout(() => localStorage.setItem('mirro:cam:' + localKey(this.me, this.s.id), JSON.stringify(st.cam)), 400); this.#shareView(); if (this.#at) this.#shareCursor((this.#at = st.toWorld(...this.#atScreen))) }
     const on = (t: EventTarget, n: string, f: (e: any) => void, o?: AddEventListenerOptions) => { t.addEventListener(n, f, o); this.#offs.push(() => t.removeEventListener(n, f, o)) }
     const ro = new ResizeObserver(() => { const r = el.getBoundingClientRect(), before = st.w; st.resize(r.width, r.height); if (!before) this.#home() }); ro.observe(el); this.#offs.push(() => ro.disconnect())
     this.#offs.push(wheel(el, () => st, () => { this.follow = null; this.#move = null }))
     // a press would move focus to the canvas after a text box has just opened under it
     on(el, 'mousedown', e => { if (e.target !== el && e.target !== live && e.target !== base) return; e.preventDefault(); if (!this.editing && !this.comment) el.focus({ preventScroll: true }) })
     on(el, 'pointerdown', this.#down); on(el, 'pointermove', this.#moveTo); on(el, 'pointerup', this.#up); on(el, 'pointercancel', this.#cancel)
-    on(el, 'pointerleave', () => { this.#at = null; this.hover = null; if (!this.#drag) this.s.share('cursor', null) }); on(el, 'dblclick', this.#double); on(el, 'contextmenu', e => { if (this.#touch.size) e.preventDefault() })
+    on(el, 'pointerleave', () => { this.#at = null; this.hover = null; if (!this.#drag) this.#shareCursor(null) }); on(document, 'visibilitychange', () => { if (document.hidden) this.#shareCursor(null) }); on(el, 'dblclick', this.#double); on(el, 'contextmenu', e => { if (this.#touch.size) e.preventDefault() })
     on(window, 'keydown', this.#key); on(window, 'keyup', e => { if (e.key === ' ') { this.#space = false; this.#look() } }); on(window, 'blur', () => { this.#space = false })
     on(window, 'copy', e => this.#copy(e)); on(window, 'cut', e => { if (this.#copy(e)) this.remove() }); on(window, 'paste', this.#paste)
     this.#offs.push($effect.root(() => { $effect(() => { this.#peers(this.s.people) }); $effect(() => { void [this.s.jobs, this.s.waiting, this.s.phase, this.sel, this.editing, this.place]; st.wake() }); $effect(() => { this.s.share('selection', this.sel.slice(0, 50)) }); $effect(() => { this.s.share('editing', this.editing) }) }))
@@ -128,16 +128,31 @@ export class Board {
     for (const id of this.#cur.keys()) if (!here.has(id)) this.#cur.delete(id)
     for (const p of list) {
       const c = this.#cur.get(p.client); if (!p.cursor) { this.#cur.delete(p.client); continue }
-      if (!c) this.#cur.set(p.client, { ...p.cursor, fx: p.cursor.x, fy: p.cursor.y, t: now, p })
-      else { if (c.x !== p.cursor.x || c.y !== p.cursor.y) { const [x, y] = this.#where(c, now); Object.assign(c, { fx: x, fy: y, ...p.cursor, t: now }) } c.p = p }
+      const { x, y } = p.cursor
+      if (!c) this.#cur.set(p.client, { x, y, sx: x, sy: y, t: now, f: now, p })
+      else { if (c.x !== x || c.y !== y || (c.p.cursor?.off && !p.cursor.off)) Object.assign(c, { x, y, t: now }); c.p = p }
     }
     const f = this.follow && list.find(p => p.id === this.follow); if (f && f.view) { const { x, y, z } = f.view; this.travel({ z, x: x - this.stage.w / 2 / z, y: y - this.stage.h / 2 / z }) } else if (this.follow && !f) this.follow = null
     this.stage.wake()
   }
-  #where(c: { x: number; y: number; fx: number; fy: number; t: number }, now: number): Pt { const k = calm() ? 1 : Math.min(1, (now - c.t) / 80); return [c.fx + (c.x - c.fx) * k, c.fy + (c.y - c.fy) * k] }
+  /** Closes most of the gap in each frame, at the same speed on every screen: smooth between messages, and never far behind. */
+  #chase(c: { x: number; y: number; sx: number; sy: number; f: number }, now: number) {
+    const k = calm() ? 1 : 1 - Math.exp(-Math.min(34, now - c.f) / 35); c.f = now; c.sx += (c.x - c.sx) * k; c.sy += (c.y - c.sy) * k
+    if (Math.hypot(c.x - c.sx, c.y - c.sy) * this.stage.cam.z > 0.4) return true
+    c.sx = c.x; c.sy = c.y; return false
+  }
+  /** Goes to where somebody is pointing. */
+  visit(p: { x: number; y: number }) { this.follow = null; const { cam, w, h } = this.stage; this.travel({ z: cam.z, x: p.x - w / 2 / cam.z, y: p.y - h / 2 / cam.z }) }
   #shareView() { const now = performance.now(); if (now - this.#last.view < 100) { this.#viewLate ??= setTimeout(() => { this.#viewLate = undefined; this.#shareView() }, 110); return } this.#last.view = now; const [x, y] = this.middle(); this.s.share('view', { x: Math.round(x), y: Math.round(y), z: +this.stage.cam.z.toFixed(3) }) }
   #viewLate: any
-  #shareCursor(p: Pt) { const now = performance.now(); if (now - this.#last.cursor < 50) return; this.#last.cursor = now; this.s.share('cursor', { x: Math.round(p[0]), y: Math.round(p[1]) }) }
+  /** At most every 50 ms, and the last place always arrives. Without a point, the cursor stays where it was, marked as away. */
+  #shareCursor(p: Pt | null) {
+    if (!p && !this.#mine) return
+    this.#mine = p ? { x: Math.round(p[0]), y: Math.round(p[1]) } : { x: this.#mine!.x, y: this.#mine!.y, off: true }
+    const send = () => { this.#cursorLate = undefined; this.#last.cursor = performance.now(); this.s.share('cursor', this.#mine) }, wait = 50 - (performance.now() - this.#last.cursor)
+    if (wait <= 0) { clearTimeout(this.#cursorLate); send() } else this.#cursorLate ??= setTimeout(send, wait)
+  }
+  #mine: Peer['cursor'] = null; #cursorLate: any
 
   /* ---------- the pointer ---------- */
   #pt(e: { clientX: number; clientY: number }): Pt { const r = this.#el.getBoundingClientRect(); this.#atScreen = [e.clientX - r.left, e.clientY - r.top]; return this.stage.toWorld(...this.#atScreen) }
@@ -440,9 +455,19 @@ export class Board {
     c.strokeStyle = P.cobalt; c.lineWidth = px; c.setLineDash([4 * px, 3 * px]); for (const g of this.#guides) { c.beginPath(); g.x !== undefined ? (c.moveTo(g.x, g.a - 12 * px), c.lineTo(g.x, g.b + 12 * px)) : (c.moveTo(g.a - 12 * px, g.y!), c.lineTo(g.b + 12 * px, g.y!)); c.stroke() } c.setLineDash([])
     if (this.#label && this.dragging) { const w = measure(this.#label.text, 11.5, true) * px + 12 * px; tag(this.#label.text, this.#label.x - w / 2, this.#label.y + 9 * px, P.cobalt) }
     if (this.s.synced) for (const k of this.#cur.values()) {
-      const [x, y] = this.#where(k, now), age = now - k.t, col = P[k.p.colour] ?? P.slate; if (age < 90) busy = true
-      c.save(); c.translate(x, y); c.scale(px, px); c.fillStyle = col; c.strokeStyle = k.p.colour === 'canary' ? P.ink : '#fff'; c.lineWidth = 1.5; c.lineJoin = 'round'; c.beginPath(); c.moveTo(0, 0); c.lineTo(0, 16); c.lineTo(4.4, 12); c.lineTo(11, 11.6); c.closePath(); c.fill(); c.stroke(); c.restore()
-      const a = Math.min(1, Math.max(0, (4300 - age) / 300)); if (a > 0) { c.globalAlpha = a; tag(first(k.p.name), x + 10 * px, y + 15 * px, col); c.globalAlpha = 1; if (age > 4000) busy = true; else { clearTimeout(this.#fade); this.#fade = setTimeout(() => st.wake(), 4010 - age) } }
+      if (this.#chase(k, now)) busy = true
+      const col = P[k.p.colour] ?? P.slate, light = k.p.colour === 'canary', name = first(k.p.name), age = now - k.t, off = k.p.cursor?.off ? 0.45 : 1
+      c.save(); c.globalAlpha = off; c.translate(k.sx, k.sy); c.scale(px, px)
+      c.fillStyle = col; c.strokeStyle = light ? P.ink : '#fff'; c.lineWidth = 2; c.lineJoin = 'round'; c.shadowColor = 'rgba(23,26,33,.28)'; c.shadowBlur = 5 * st.dpr; c.shadowOffsetY = 1.5 * st.dpr
+      c.beginPath(); c.moveTo(0, 0); c.lineTo(5.8, 19.5); c.lineTo(9.6, 11.4); c.lineTo(17.8, 8.2); c.closePath(); c.fill(); c.shadowColor = 'transparent'; c.stroke()
+      // names stay beside a few people; in a crowd they fade four seconds after the last movement
+      const a = this.#cur.size <= 8 ? 1 : Math.min(1, Math.max(0, (4300 - age) / 300))
+      if (a > 0) {
+        c.globalAlpha = a * off; c.font = `600 12px ${SANS}`; c.fillStyle = col; c.beginPath(); c.roundRect(13, 18, measure(name, 12, true) + 16, 22, [3, 11, 11, 11]); c.fill()
+        c.fillStyle = light ? P.ink : '#fff'; c.textAlign = 'left'; c.textBaseline = 'alphabetic'; c.fillText(name, 21, 33.2)
+        if (a < 1 || this.#cur.size > 8) { if (age > 4000) busy = true; else { clearTimeout(this.#fade); this.#fade = setTimeout(() => st.wake(), 4010 - age) } }
+      }
+      c.restore()
     }
     return busy
   }

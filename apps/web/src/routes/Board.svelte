@@ -15,6 +15,7 @@
   import Icon from '../ui/Icon.svelte'
   import Menu from '../ui/Menu.svelte'
   import Page from '../ui/Page.svelte'
+  import Away from '../panels/Away.svelte'
   import Bar from '../panels/Bar.svelte'
   import Comments from '../panels/Comments.svelte'
   import Map from '../panels/Map.svelte'
@@ -87,7 +88,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <div class="cv" class:ring bind:this={el} onkeyup={e => { if (e.key === 'Tab') ring = e.target === el }} onpointerdown={() => (ring = false)} onblur={() => (ring = false)} tabindex="0" role="application" aria-label="Board canvas. Tab moves between objects, Enter edits, arrows move." style="cursor:{b.cursor};background-size:{24 * b.view.z * (b.view.z < 0.4 ? 4 : 1)}px {24 * b.view.z * (b.view.z < 0.4 ? 4 : 1)}px;background-position:{-b.view.x * b.view.z}px {-b.view.y * b.view.z}px;--ring:{following ? `var(--${following.colour})` : 'transparent'}">
     <canvas bind:this={base}></canvas><canvas bind:this={live}></canvas>
-    {#if s.ready}<Pins {b} {s} active={router.q('thread')} />{#if b.editing}{#key b.editing}<Editor {b} {s} id={b.editing} />{/key}{/if}{#if edit && b.sel.length && !b.dragging}<Bar {b} {s} {offline} />{/if}{/if}
+    {#if s.ready}<Pins {b} {s} active={router.q('thread')} /><Away {b} {s} me={me.id} />{#if b.editing}{#key b.editing}<Editor {b} {s} id={b.editing} />{/key}{/if}{#if edit && b.sel.length && !b.dragging}<Bar {b} {s} {offline} />{/if}{/if}
     {#if b.comment}{#await import('../panels/NewThread.svelte') then m}{#key b.comment}<m.default {b} {s} at={b.comment!} />{/key}{/await}{/if}
     {#if b.hover && !edit}{@const p = [(b.hover.x + b.hover.w - b.view.x) * b.view.z + 8, (b.hover.y - b.view.y) * b.view.z + 8]}<div class="float hv" style="transform:translate({p[0]}px,{p[1]}px)"><b class="b">By {s.nameOf(b.hover.by)}</b><br /><span class="small dim">Changed {ago(b.hover.at)}</span>{#if b.hover.style?.link}<br /><span class="small" style="color:var(--cobalt)">Click to open the link</span>{/if}</div>{/if}
   </div>
@@ -95,7 +96,7 @@
 
   <div class="tools float chrome" role="toolbar" aria-label="Tools" aria-orientation={phone ? 'horizontal' : 'vertical'}>{#each tools as [t, name, k]}<button class="ib" aria-pressed={t === 'voice' ? voice : b.mode === t || (phone && t === 'hand' && b.mode === 'select')} disabled={!s.ready} aria-label={name} title={k ? `${name} (${k})` : name} onclick={() => pick(t)} ondblclick={() => t !== 'voice' && pick(t, true)}><Icon name={t} size={20} /></button>{/each}</div>
   <div class="zoom float chrome" role="toolbar" aria-label="History and zoom">{#if edit}<button class="ib" aria-label="Undo" title="Undo (Ctrl Z)" disabled={!s.undoable} onclick={() => s.undo()}><Icon name="undo" /></button><button class="ib" aria-label="Redo" title="Redo (Ctrl Shift Z)" disabled={!s.redoable} onclick={() => s.redo()}><Icon name="redo" /></button><i></i>{/if}<button class="ib" aria-label="Zoom out" onclick={() => b.zoom(0.8)}><Icon name="minus" /></button><button class="pc" title="Back to 100%" aria-label="Zoom {Math.round(b.view.z * 100)}%, back to 100%" onclick={() => b.zoomTo(1)}>{Math.round(b.view.z * 100)}%</button><button class="ib" aria-label="Zoom in" onclick={() => b.zoom(1.25)}><Icon name="plus" /></button><button class="ib" aria-label="Fit the board" title="Fit the board (Shift 1)" onclick={() => b.fitAll()}><Icon name="fit" /></button></div>
-  {#if wide >= 1024 && s.ready}<Map {b} />{/if}
+  {#if wide >= 1024 && s.ready}<Map {b} {s} />{/if}
 
   <div class="top chrome">
     {#if following}<div class="float pill row"><Avatar name={following.name} colour={following.colour} size={22} />Following {following.name}<button class="link" onclick={() => (b.follow = null)}>Stop</button></div>{/if}
@@ -118,7 +119,7 @@
 {/if}
 <style>
   .bd{position:fixed;inset:0;display:grid;grid-template:52px minmax(0,1fr)/minmax(0,1fr);overflow:hidden;background:var(--canvas)}.side{grid-template-columns:minmax(0,1fr) 340px}
-  header{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:14px;padding:0 12px 0 8px;background:#fff;border-bottom:1px solid var(--line);position:relative;z-index:6}.r{justify-content:flex-end;gap:6px}.l{min-width:0;gap:6px}.t{font-weight:600;font-size:15px;color:var(--ink);padding:4px 6px;border-radius:5px;min-width:0}button.t:hover{background:var(--paper)}.ti{font-weight:600;font-size:15px;border:0;outline:2px solid var(--cobalt);border-radius:5px;padding:4px 6px;min-width:0;width:240px}.st{color:var(--slate);font-size:13px;white-space:nowrap}
+  header{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:14px;padding:0 10px;background:#fff;border-bottom:1px solid var(--line);position:relative;z-index:6}.r{justify-content:flex-end;gap:6px}.l{min-width:0;gap:6px}.t{font-weight:600;font-size:15px;color:var(--ink);padding:4px 6px;border-radius:5px;min-width:0}button.t:hover{background:var(--paper)}.ti{font-weight:600;font-size:15px;border:0;outline:2px solid var(--cobalt);border-radius:5px;padding:4px 6px;min-width:0;width:240px}.st{color:var(--slate);font-size:13px;white-space:nowrap}
   .r :global(.ppl){display:flex;align-items:center;padding:3px 6px;border-radius:6px}.r :global(.ppl:hover){background:var(--paper)}.r :global(.ppl .av){box-shadow:0 0 0 2px #fff}.r :global(.ppl .av+.av){margin-left:-8px}.r :global(.ppl>.small){margin-left:7px}.you{display:flex;gap:9px;align-items:center;padding:5px 9px}.off{opacity:.4}
   .load{position:absolute;left:0;bottom:-2px;height:3px;width:30%;background:var(--cobalt);transition:width .3s}.load.half{width:70%}
   .cv{position:relative;overflow:hidden;outline:0;touch-action:none;background-image:radial-gradient(#dfe2e8 1px,transparent 1.2px);user-select:none;-webkit-user-select:none;grid-row:2;grid-column:1}.cv::after{content:"";position:absolute;inset:0;border:3px solid var(--ring);pointer-events:none}.cv.ring{box-shadow:inset 0 0 0 2px var(--cobalt)}canvas{position:absolute;inset:0;width:100%;height:100%}

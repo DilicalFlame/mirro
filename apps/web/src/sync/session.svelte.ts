@@ -8,7 +8,7 @@ import { ApiError, api, early } from '../lib/api.ts'
 import { first, forget, keep, localKey, plural, toasts, who } from '../lib/app.svelte.ts'
 
 export type Details = { id: string; title: string; role: Role; workspace: { id: string; slug: string; name: string; role: Role | null }; workspace_access: Role | null; links_allowed: boolean; is_eval: boolean; trashed_at: string | null; starred: boolean; object_count: number; layout: number[][] }
-export type Peer = { client: number; id: string; name: string; colour: string; role: Role; cursor?: { x: number; y: number } | null; selection?: string[]; editing?: string | null; view?: { x: number; y: number; z: number } }
+export type Peer = { client: number; id: string; name: string; colour: string; role: Role; cursor?: { x: number; y: number; /** the pointer has left the canvas */ off?: boolean } | null; selection?: string[]; editing?: string | null; view?: { x: number; y: number; z: number } }
 type Entry = { cs: Changeset } | { run: string }
 type Report = { sent: number; received: number; lost: { id: string; object: BoardObject }[] }
 const ME = 'me' // the origin of this browser's own edits
