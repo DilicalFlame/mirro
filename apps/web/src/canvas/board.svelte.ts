@@ -1,5 +1,5 @@
 import { flushSync } from 'svelte'
-import { MARKER, PEN, SIZE, anchor, boundsOf, centre, connectorPoints, extent, freeSpot, guess, inkBox, inkPath, inside, lowZ, nextZ, objectsOf, overlaps, removal, topZ, valid, type Box, type ObjectJson, type Patch, type Pt } from '@mirro/board'
+import { MARKER, PEN, SIZE, anchor, boundsOf, centre, connectorPoints, extent, freeSpot, fromExcalidraw, guess, inkBox, inkPath, inside, lowZ, nextZ, objectsOf, overlaps, removal, topZ, valid, type Box, type ObjectJson, type Patch, type Pt } from '@mirro/board'
 import { LIMITS, PALETTE as FIXED, SHAPES, inkOn, isDark, newId, paletteOf, type BoardObject, type End, type ObjectType, type Shape, type Style } from '@mirro/contracts'
 import { api, blob } from '../lib/api.ts'
 import { Pics } from './pics.ts'
@@ -176,7 +176,9 @@ export class Board {
   #pics!: Pics
   /** Large photographs are made smaller here, so a board stays quick to open. */
   async pictures(files: File[], at: Pt = this.middle()) {
-    const list = files.filter(f => f.type.startsWith('image/')).slice(0, 10); if (!this.s.canEdit) return
+    if (!this.s.canEdit) return
+    const other = files.find(f => /\.(excalidraw|json)$/i.test(f.name)); if (other) { if (other.size > 60e6 || !(await this.excalidraw(await other.text(), at))) toasts.show(`${other.name} is not an Excalidraw file`, { tone: 'bad' }); return }
+    const list = files.filter(f => f.type.startsWith('image/')).slice(0, 10)
     if (!list.length) { toasts.show('Only pictures can be put on a board', { tone: 'bad' }); return }
     if (!this.s.synced) { toasts.show('Pictures need a connection', { detail: 'Add it again when you are back online.' }); return }
     const id = toasts.show(`Adding ${plural(list.length, 'picture')}`, { ms: 60_000 }), made: string[] = []; let x = at[0]
@@ -193,6 +195,19 @@ export class Board {
   upload = async (data: Blob): Promise<string> => { if (data.size > LIMITS.file) throw new Error('A picture can be up to 5 MB.'); return (await api('POST', `/boards/${this.s.id}/files`, data)).id }
 
   /** Closes most of the gap in each frame, at the same speed on every screen: smooth between messages, and never far behind. */
+  /** Puts what an Excalidraw file or clipboard holds on this board. False when it is something else. */
+  async excalidraw(raw: string, at: Pt = this.middle()) {
+    const d = fromExcalidraw(raw); if (!d) return false
+    const note = toasts.show('Opening the drawing', { ms: 60_000 }), empty = !this.objects().length, up = new Map<string, string>(); let lost = 0
+    for (const [id, data] of d.files) try { if (!/^data:image\//.test(data)) throw 0; up.set(id, await this.#raster(await (await fetch(data)).blob())) } catch { lost++ }
+    const list = d.objects.flatMap(({ file, ...o }) => (o.type !== 'image' ? [o] : up.has(file) ? [{ ...o, src: up.get(file) }] : [])).map((o, i) => ({ text: '', fill: 'none', z: 'a' + String(i).padStart(6, '0'), ...o }) as unknown as BoardObject).filter(valid), b = this.box(list) ?? (list.length ? boundsOf(list) : null)
+    toasts.drop(note); if (!b) { toasts.show('There was nothing in it to add', { tone: 'bad' }); return true }
+    this.#place(list, Math.round(at[0] - b.x - b.w / 2), Math.round(at[1] - b.y - b.h / 2)); if (empty && d.hand) this.s.setMeta({ hand: true }); this.pick('select'); this.fitAll()
+    const less = [...(d.turned ? [`${plural(d.turned, 'object')} stood at an angle and ${d.turned > 1 ? 'are' : 'is'} upright now.`] : []), ...(lost ? [`${plural(lost, 'picture')} could not be added.`] : [])]; toasts.show(`Added ${plural(list.length, 'object')} from Excalidraw`, less.length ? { detail: less.join(' ') } : {})
+    return true
+  }
+  /** The server takes no SVG, because one can carry scripts: it goes up as a plain picture. */
+  async #raster(f: Blob) { if (/png|jpeg|webp|gif/.test(f.type) && f.size < LIMITS.file) return this.upload(f); const i = new Image(), url = URL.createObjectURL(f); i.src = url; await i.decode(); const k = Math.min(1, 2000 / Math.max(i.naturalWidth, i.naturalHeight)), c = document.createElement('canvas'); c.width = Math.max(1, i.naturalWidth * k); c.height = Math.max(1, i.naturalHeight * k); c.getContext('2d')!.drawImage(i, 0, 0, c.width, c.height); URL.revokeObjectURL(url); return this.upload((await new Promise<Blob | null>(r => c.toBlob(r, 'image/webp', 0.86)))!) }
   #chase(c: { x: number; y: number; sx: number; sy: number; f: number }, now: number) {
     const k = calm() ? 1 : 1 - Math.exp(-Math.min(34, now - c.f) / 35); c.f = now; c.sx += (c.x - c.sx) * k; c.sy += (c.y - c.sy) * k
     if (Math.hypot(c.x - c.sx, c.y - c.sy) * this.stage.cam.z > 0.4) return true
@@ -418,7 +433,7 @@ export class Board {
     return { cursor: this.#held('laser'), move: (_, q) => add(q), up: end, cancel: end }
   }
   /** Asks for a file and puts it where the pointer was. */
-  pickFile(at?: Pt) { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.multiple = true; i.onchange = () => void this.pictures([...i.files ?? []], at); i.click(); this.pick('select') }
+  pickFile(at?: Pt) { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*,.excalidraw'; i.multiple = true; i.onchange = () => void this.pictures([...i.files ?? []], at); i.click(); this.pick('select') }
 
   /* ---------- making things ---------- */
   #drawing(tool: Tool, p: Pt): Drag {
@@ -538,6 +553,7 @@ export class Board {
     const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean), at = this.#at ?? this.middle(); lines.length > 10 ? (this.many = { lines: lines.slice(0, 1000), at }) : this.notes(lines, at)
   }
   #paste1(raw: string, from = '') {
+    if (text.startsWith('{') && /"excalidraw/.test(text.slice(0, 300))) { void this.excalidraw(text, this.#at ?? this.middle()); return }
     try { const l = (JSON.parse(raw) as BoardObject[]).filter(valid), b = this.box(l) ?? boundsOf(l); if (from && from !== this.s.id) for (const src of new Set(l.map(o => o.src).filter(Boolean))) void blob(`/boards/${from}/files/${src}`).then(this.upload).then(() => { this.#pics.drop(src!); this.stage.redraw() }, () => {}); if (l.length && b) { const at = this.#at, k = 24 * ++this.#clip, here = overlaps(b, this.stage.view()); this.#place(l, here ? k : (at ?? this.middle())[0] - b.x - b.w / 2, here ? k : (at ?? this.middle())[1] - b.y - b.h / 2) } } catch { /* not ours */ }
   }
 
