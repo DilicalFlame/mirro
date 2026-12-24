@@ -40,6 +40,7 @@
   {#if drives}<button class="ib" aria-label="Back" title="Back" disabled={!st?.back} onclick={() => r.send({ t: 'step', by: -1 })}><Icon name="back" size={16} /></button><button class="ib" aria-label="Forward" title="Forward" disabled={!st?.forward} onclick={() => r.send({ t: 'step', by: 1 })}><Icon name="next" size={16} /></button><button class="ib" class:busy={st?.busy} aria-label="Load again" title="Load again" onclick={() => r.send({ t: 'step', by: 0 })}><Icon name="reload" size={16} /></button>{/if}
   <form onsubmit={go}><input aria-label="Address of this page" readonly={!drives} spellcheck="false" autocomplete="off" bind:value={url} onfocus={e => { typing = drives; e.currentTarget.select() }} onblur={() => (typing = false)} onkeydown={e => { if (e.key === 'Escape') { typing = false; leave() } }} /></form>
   {#if st && st.people.length > 1}<span class="who" title={st.people.join(', ')}><Icon name="users" size={14} />{st.people.length}</span>{/if}
+  {#if r.sounds}<button class="ib" aria-label="Sound" aria-pressed={r.loud} title={r.loud ? 'Turn the sound off for yourself' : 'Turn the sound on'} onclick={() => r.hear(!r.loud)}><Icon name={r.loud ? 'sound' : 'mute'} size={16} /></button>{/if}
   {#if keep}<button class="ib" aria-label="Keep this picture on the card" title="Keep this picture on the card" disabled={!r.shown} onclick={() => r.screen && keep(r.screen)}><Icon name="image" size={16} /></button>{/if}
   <button class="ib" aria-label="Leave this page" title="Leave" onclick={close}><Icon name="close" size={16} /></button>
 </div>

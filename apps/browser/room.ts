@@ -2,21 +2,24 @@ import type { Browser, BrowserContext, CDPSession, Page } from 'playwright-core'
 import type { WebSocket } from 'ws'
 import { address } from '@mirro/board'
 import type { WebInput, WebState } from '@mirro/contracts'
+import { HOME, listen } from './sound.ts'
 
 /* One page that a board uses together: a closed-off profile of its own, whose screen goes to everybody and whose keys and pointer come from those who may edit. Nothing of it is kept. */
 export type Watcher = { ws: WebSocket; u: string; name: string; drives: boolean; stale?: boolean }
-const GRACE = 45_000, IDLE = 20 * 60_000, FRAME = 33, FULL = 750_000 // bytes waiting for one person before their pictures are skipped
+const GRACE = 45_000, IDLE = 20 * 60_000, FILM = 3 * 3600_000, FRAME = 33, FULL = 750_000 // bytes waiting for one person before their pictures are skipped
 const BUTTONS = ['left', 'middle', 'right'] as const
 const tell = (w: Watcher, m: object) => { if (w.ws.readyState === 1) w.ws.send(JSON.stringify(m)) }
 
 export class Room {
   readonly key: string; readonly board: string; link: string; watchers = new Set<Watcher>(); #ctx!: BrowserContext; #pages: Page[] = []; #cdp: CDPSession | null = null
-  #size = { width: 1024, height: 720 }; #last: Buffer | null = null; #used = Date.now(); #left = Date.now(); #timer: NodeJS.Timeout; #state = ''; #busy = false; #over = false; #turn = Promise.resolve(); #done: () => void
+  #size = { width: 1024, height: 720 }; #last: Buffer | null = null; #used = Date.now(); #heard = 0; #sound = false; #left = Date.now(); #timer: NodeJS.Timeout; #state = ''; #busy = false; #over = false; #turn = Promise.resolve(); #done: () => void
   constructor(key: string, board: string, link: string, done: () => void) { this.key = key; this.board = board; this.link = link; this.#done = done; this.#timer = setInterval(() => this.#tick(), 250) }
   async open(browser: Browser) {
     this.#ctx = await browser.newContext({ viewport: this.#size, acceptDownloads: false, serviceWorkers: 'allow' })
-    await this.#ctx.addInitScript(() => { for (const k of ['RTCPeerConnection', 'webkitRTCPeerConnection']) delete (window as any)[k] }) // calls would look for ways around the proxy
-    this.#ctx.on('page', p => this.#add(p)); await this.#ctx.newPage(); this.go(this.link)
+    // calls would look for ways around the proxy, and only our own page may record a tab
+    await this.#ctx.addInitScript(home => { for (const k of ['RTCPeerConnection', 'webkitRTCPeerConnection']) delete (window as any)[k]; if (location.origin !== home && window.MediaDevices) delete (MediaDevices.prototype as any).getDisplayMedia }, HOME)
+    const p = await this.#ctx.newPage(); this.#sound = await listen(this.#ctx, p, b => this.#play(b)); if (this.#over) return
+    this.#ctx.on('page', x => this.#add(x)); this.#add(p); this.go(this.link)
   }
   get #page() { return this.#pages.at(-1) }
   #add(p: Page) {
@@ -40,12 +43,14 @@ export class Room {
   }
   #cast() { return this.#cdp?.send('Page.startScreencast', { format: 'jpeg', quality: 72, maxWidth: this.#size.width, maxHeight: this.#size.height, everyNthFrame: 1 }) }
   #paint(b: Buffer) { this.#last = b; for (const w of this.watchers) this.#send(w) }
+  /** Sound goes before pictures: it is small, and a gap in it is worse. A one in front tells it from a picture. */
+  #play(b: Buffer) { this.#heard = Date.now(); const m = Buffer.concat([Buffer.of(1), b]); for (const w of this.watchers) if (w.ws.readyState === 1 && w.ws.bufferedAmount < 2 * FULL) w.ws.send(m) }
   /** Somebody on a slow line gets fewer pictures, and always the last one. */
   #send(w: Watcher) { if (!this.#last || w.ws.readyState !== 1) return; w.stale = w.ws.bufferedAmount > FULL; if (!w.stale) w.ws.send(this.#last) }
   #note(text: string) { for (const w of this.watchers) tell(w, { t: 'note', text }) }
   async #say(to?: Watcher) {
     const p = this.#page, c = this.#cdp; if (!p || !c || this.#over) return
-    const h = await c.send('Page.getNavigationHistory').catch(() => null), url = p.url(), s: Omit<WebState, 'drives'> = { t: 'state', url: /^https?:/.test(url) ? url : '', back: !!h && h.currentIndex > 0 && h.entries[h.currentIndex - 1].url !== 'about:blank' || this.#pages.length > 1, forward: !!h && h.currentIndex < h.entries.length - 1, busy: this.#busy, people: [...new Map([...this.watchers].map(w => [w.u, w.name])).values()] }
+    const h = await c.send('Page.getNavigationHistory').catch(() => null), url = p.url(), s: Omit<WebState, 'drives'> = { t: 'state', url: /^https?:/.test(url) ? url : '', back: !!h && h.currentIndex > 0 && h.entries[h.currentIndex - 1].url !== 'about:blank' || this.#pages.length > 1, forward: !!h && h.currentIndex < h.entries.length - 1, busy: this.#busy, sound: this.#sound, people: [...new Map([...this.watchers].map(w => [w.u, w.name])).values()] }
     const now = JSON.stringify(s); if (!to) { if (now === this.#state) return; this.#state = now }
     for (const w of to ? [to] : this.watchers) tell(w, { ...s, drives: w.drives })
   }
@@ -54,7 +59,7 @@ export class Room {
   leave(w: Watcher, bye: boolean) { if (!this.watchers.delete(w)) return; this.#left = Date.now(); if (this.watchers.size) void this.#say(); else if (bye) this.end('closed') }
   #tick() {
     for (const w of this.watchers) if (w.stale) this.#send(w)
-    if (!this.watchers.size && Date.now() - this.#left > GRACE) this.end('closed'); else if (Date.now() - this.#used > IDLE) this.end('idle')
+    if (!this.watchers.size && Date.now() - this.#left > GRACE) this.end('closed'); else if (Date.now() - Math.max(this.#used, this.#heard) > IDLE || Date.now() - this.#used > FILM) this.end('idle') // a film keeps itself open
   }
   go(url: string) {
     const to = address(url), p = this.#page; if (!to || !p) return; this.#used = Date.now(); this.#busy = true; void this.#say()

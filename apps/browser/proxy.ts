@@ -1,6 +1,7 @@
 import { createServer, request, type IncomingMessage } from 'node:http'
 import { connect, isIP, type AddressInfo, type Socket } from 'node:net'
 import { guarded, isPublic } from '@mirro/contracts/server'
+import { MARK } from './sound.ts'
 
 /* The only way out for the browser. Pages in it are strangers inside our network: whatever they ask for, by name, by number or after a redirect, leads to the public internet or nowhere. */
 const door = (host: string, port: number) => (port === 443 || port === 80) && (!isIP(host) || isPublic(host))
@@ -18,5 +19,5 @@ export const outlet = () => new Promise<{ url: string; close: () => void }>(done
   })
   s.listen(0, '127.0.0.1', () => done({ url: `http://127.0.0.1:${(s.address() as AddressInfo).port}`, close: () => { s.closeAllConnections(); s.close() } }))
 })
-/** How the browser starts: strangers' code in Chromium's own sandbox, and no way around the proxy. Calls between browsers would take one. */
-export const closed = (proxy: string) => ({ chromiumSandbox: true, proxy: { server: proxy }, args: ['--webrtc-ip-handling-policy=disable_non_proxied_udp', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--mute-audio'] })
+/** How the browser starts: strangers' code in Chromium's own sandbox, and no way around the proxy. Calls between browsers would take one. It has no speaker: what a page plays goes to the board, and never sounds where this runs. */
+export const closed = (proxy: string) => ({ chromiumSandbox: true, proxy: { server: proxy }, args: ['--webrtc-ip-handling-policy=disable_non_proxied_udp', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--disable-audio-output', '--auto-select-tab-capture-source-by-title=' + MARK], ignoreDefaultArgs: ['--mute-audio'] }) // muted, there would be nothing to record

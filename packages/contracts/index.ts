@@ -158,5 +158,5 @@ export const webInput = z.discriminatedUnion('t', [
   z.object({ t: z.literal('size'), w: z.number().int().min(320).max(1920), h: z.number().int().min(200).max(1440) }), z.object({ t: z.literal('copy') }), z.object({ t: z.literal('bye') }),
 ])
 export type WebInput = z.infer<typeof webInput>
-export type WebState = { t: 'state'; url: string; back: boolean; forward: boolean; busy: boolean; people: string[]; /** whether you may use it, or only watch */ drives: boolean }
+export type WebState = { t: 'state'; url: string; back: boolean; forward: boolean; busy: boolean; /** what the page plays can be heard */ sound: boolean; people: string[]; /** whether you may use it, or only watch */ drives: boolean }
 export type WebNews = WebState | { t: 'note'; text: string } | { t: 'copied'; text: string } | { t: 'end'; why: 'closed' | 'idle' | 'crashed' } | { t: 'no'; why: 'ticket' | 'gone' | 'nobody' | 'full' | 'failed' }
