@@ -1,2 +1,2 @@
 { "compilerOptions": { "target": "esnext", "module": "nodenext", "moduleResolution": "nodenext", "lib": ["esnext", "dom", "dom.iterable"], "types": ["node"], "strict": true, "noEmit": true, "skipLibCheck": true, "allowImportingTsExtensions": true, "erasableSyntaxOnly": true, "noImplicitAny": true },
-  "include": ["apps/api", "apps/sync", "apps/worker", "packages", "db", "tests", "dev.ts"] }
+  "include": ["apps/api", "apps/sync", "apps/worker", "apps/browser", "packages", "db", "tests", "dev.ts"] }

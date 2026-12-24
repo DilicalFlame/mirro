@@ -1,19 +1,11 @@
 import { randomBytes } from 'node:crypto'
-import { lookup } from 'node:dns'
 import { get } from 'node:https'
 import { gunzipSync } from 'node:zlib'
-import { BlockList, isIP, type LookupFunction } from 'node:net'
+import { isIP } from 'node:net'
+import { guarded, isPublic } from '@mirro/contracts/server'
 
 /* Asks a site whether it lets itself be shown inside another page, and what its page is called and looks like.
    The address comes from a person, so it must never lead into our own network: each address is checked at the moment of connecting, on every redirect too. */
-const inner = new BlockList()
-for (const [net, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.88.99.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 3]] as const) inner.addSubnet(net, bits, 'ipv4')
-for (const [net, bits] of [['2001::', 23], ['2001:db8::', 32], ['2002::', 16], ['3fff::', 20]] as const) inner.addSubnet(net, bits, 'ipv6') // these can wrap an inner address, or lead nowhere
-const outer = new BlockList(); outer.addSubnet('2000::', 3, 'ipv6')
-/** Whether an IP address belongs to the public internet. */
-export const isPublic = (ip: string) => (isIP(ip) === 4 ? !inner.check(ip, 'ipv4') : isIP(ip) === 6 && outer.check(ip, 'ipv6') && !inner.check(ip, 'ipv6'))
-const guarded: LookupFunction = (host, o, done) => lookup(host, { ...o, all: true }, (e, l) => { const list = e ? [] : l.filter(a => isPublic(a.address)); if (!list.length) return done(e ?? new Error('not a public address'), '', 4); o.all ? done(null, list as any) : done(null, list[0].address, list[0].family) })
-
 type Headers = Record<string, string | string[] | undefined>
 /** What a browser would decide for a page of `own`. A frame-ancestors rule counts before X-Frame-Options. */
 export function mayFrame(h: Headers, own: string): boolean {

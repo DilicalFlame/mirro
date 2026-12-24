@@ -146,3 +146,17 @@ export const http = {
     at: z.object({ x: num, y: num }).optional(), replaces: z.string().optional(), tidy: z.boolean().optional(),
   }),
 }
+
+/* ---------- a real page on a board: what goes to the browser service, and what comes back beside its pictures ---------- */
+const part = z.number().min(0).max(1), mods = z.number().int().min(0).max(15), pace = z.number().min(-5000).max(5000)
+export const webHello = z.object({ ticket: z.string().max(4000), object: z.string().regex(/^[\w-]{1,64}$/) })
+export const webInput = z.discriminatedUnion('t', [
+  z.object({ t: z.literal('mouse'), k: z.enum(['move', 'down', 'up']), /** across and down, as parts of the page */ x: part, y: part, b: z.number().int().min(0).max(2), held: z.number().int().min(0).max(7), n: z.number().int().min(0).max(3), m: mods }),
+  z.object({ t: z.literal('wheel'), x: part, y: part, dx: pace, dy: pace, m: mods }),
+  z.object({ t: z.literal('key'), k: z.enum(['down', 'up']), key: z.string().max(40), code: z.string().max(40), vk: z.number().int().min(0).max(255), text: z.string().max(4).optional(), m: mods }),
+  z.object({ t: z.literal('text'), text: z.string().max(20_000) }), z.object({ t: z.literal('go'), url: z.string().max(2000) }), z.object({ t: z.literal('step'), by: z.literal([-1, 0, 1]) }),
+  z.object({ t: z.literal('size'), w: z.number().int().min(320).max(1920), h: z.number().int().min(200).max(1440) }), z.object({ t: z.literal('copy') }), z.object({ t: z.literal('bye') }),
+])
+export type WebInput = z.infer<typeof webInput>
+export type WebState = { t: 'state'; url: string; back: boolean; forward: boolean; busy: boolean; people: string[]; /** whether you may use it, or only watch */ drives: boolean }
+export type WebNews = WebState | { t: 'note'; text: string } | { t: 'copied'; text: string } | { t: 'end'; why: 'closed' | 'idle' | 'crashed' } | { t: 'no'; why: 'ticket' | 'gone' | 'nobody' | 'full' | 'failed' }

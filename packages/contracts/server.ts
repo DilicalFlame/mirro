@@ -1,4 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
+import { lookup } from 'node:dns'
+import { BlockList, isIP, type LookupFunction } from 'node:net'
 import type { Redis } from 'ioredis'
 import type { Ticket } from './index.ts'
 
@@ -57,3 +59,14 @@ export function syncClient(redis: Redis, key: string) {
   return { board, instances, call }
 }
 export type Sync = ReturnType<typeof syncClient>
+
+/* ---------- addresses that people give us ---------- */
+/* They must never lead into our own network. */
+const inner = new BlockList()
+for (const [net, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.88.99.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 3]] as const) inner.addSubnet(net, bits, 'ipv4')
+for (const [net, bits] of [['2001::', 23], ['2001:db8::', 32], ['2002::', 16], ['3fff::', 20]] as const) inner.addSubnet(net, bits, 'ipv6') // these can wrap an inner address, or lead nowhere
+const outer = new BlockList(); outer.addSubnet('2000::', 3, 'ipv6')
+/** Whether an IP address belongs to the public internet. */
+export const isPublic = (ip: string) => (isIP(ip) === 4 ? !inner.check(ip, 'ipv4') : isIP(ip) === 6 && outer.check(ip, 'ipv6') && !inner.check(ip, 'ipv6'))
+/** Finds the address of a name, and only a public one: checked at the moment of connecting. */
+export const guarded: LookupFunction = (host, o, done) => lookup(host, { ...o, all: true }, (e, l) => { const list = e ? [] : l.filter(a => isPublic(a.address)); if (!list.length) return done(e ?? new Error('not a public address'), '', 4); o.all ? done(null, list as any) : done(null, list[0].address, list[0].family) })

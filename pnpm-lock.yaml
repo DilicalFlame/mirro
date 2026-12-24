@@ -78,6 +78,24 @@ importers:
         specifier: ^4.3.0
         version: 4.3.0
 
+  apps/browser:
+    dependencies:
+      '@mirro/board':
+        specifier: workspace:*
+        version: link:../../packages/board
+      '@mirro/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      ioredis:
+        specifier: ^6.2.0
+        version: 6.2.0
+      playwright-core:
+        specifier: ^1.66.1
+        version: 1.66.1
+      ws:
+        specifier: ^8.23.4
+        version: 8.23.4
+
   apps/sync:
     dependencies:
       '@hocuspocus/extension-redis':

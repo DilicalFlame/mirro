@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { about, framed, isPublic, mayFrame, standalone } from '../apps/api/frame.ts'
+import { isPublic } from '@mirro/contracts/server'
+import { about, framed, mayFrame, standalone } from '../apps/api/frame.ts'
 import { FILLS, GRIDS, PALETTE, PLAIN, SHAPES, STROKES, THEMES, contrast, inkOn, paletteOf, type BoardObject, type ThemeId } from '@mirro/contracts'
 import { fromExcalidraw as excali, fromMermaid, mirrored, address, addLine, cellAt, fitRows, fromSheet, gridOf, moveLine, removeLine, roughly, siteOf, sizeLine, wordsOf, upright, reboxed, leaning, extent, anchor, apply, applyRun, boundsOf, clusterLayout, combine, complete, connectorPoints, difference, docFrom, flipRun, fromExcalidraw, guess, inkBox, inkPoints, insideOutline, listObjects, lookOf, objectsOf, outline, overlaps, removal, revert, template, toSvg, valid } from '@mirro/board'
 

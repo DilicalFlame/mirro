@@ -30,4 +30,5 @@ start('sync-1', ['apps/sync/index.ts'], { INSTANCE: 'sync-1', PORT: '4001' })
 start('sync-2', ['apps/sync/index.ts'], { INSTANCE: 'sync-2', PORT: '4002' })
 start('api', ['apps/api/index.ts'], { INSTANCE: 'api-1', PORT: '3000' })
 start('worker', ['apps/worker/index.ts'])
+start('browser', ['apps/browser/index.ts'], { PORT: '4100', BROWSER_CHANNEL: env.BROWSER_CHANNEL ?? 'chrome' }) // the Chrome that is installed here
 if (!process.argv.includes('--no-web')) start('web', ['node_modules/vite/bin/vite.js', '--strictPort'], {}, 'apps/web')

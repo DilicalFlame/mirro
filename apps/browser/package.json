@@ -1,0 +1,1 @@
+{"name":"@mirro/browser","private":true,"type":"module","main":"index.ts","dependencies":{"@mirro/board":"workspace:*","@mirro/contracts":"workspace:*","ioredis":"^6.2.0","playwright-core":"^1.66.1","ws":"^8.23.4"}}
