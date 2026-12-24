@@ -122,12 +122,21 @@ test('Tools: a live cursor is the tool in hand, strokes show while they are draw
   await b.keyboard.press('x'); await drag(b, { x: 700, y: 280 }, 0, 50); await soon(async () => (await draws()).map(o => o.type)).toEqual(['ellipse']); await b.keyboard.press('Control+z'); await soon(async () => (await draws()).length).toBe(2)
 })
 
+test('Laser: the trail shows on your own screen and on everybody else’s, also after holding still, and fades', async ({ browser }) => {
+  const s = await session(), [a, b] = await Promise.all([open(browser, s, 'owner'), open(browser, s, 'viewer')])
+  const trail = (p: typeof a) => p.evaluate(() => { const c = document.querySelectorAll<HTMLCanvasElement>('.cv canvas')[1], r = c.getBoundingClientRect(), d = c.width / r.width; return c.getContext('2d')!.getImageData((500 - r.left) * d, (396 - r.top) * d, 160 * d, 8 * d).data.filter((_, i) => i % 4 === 3).some(n => n > 200) })
+  await a.getByRole('toolbar', { name: 'Tools' }).getByRole('button', { name: 'Laser pointer' }).click(); await a.mouse.move(400, 400); await a.mouse.down(); await a.waitForTimeout(1100) // longer than a trail lives
+  let n = 0; const sweep = async () => { n++; await a.mouse.move(n % 2 ? 700 : 400, 400, { steps: 10 }) }
+  await soon(async () => { await sweep(); return trail(a) }).toBe(true); await soon(async () => { await sweep(); return trail(b) }).toBe(true)
+  await a.mouse.up(); await a.mouse.move(900, 300); await soon(() => trail(a)).toBe(false); await soon(() => trail(b)).toBe(false); expect(await objects(s)).toEqual([])
+})
+
 test('Reactions: a viewer can stamp, point and talk without changing the board, and nonsense from a browser is ignored', async ({ browser }) => {
   const s = await session(), [a, v] = await Promise.all([open(browser, s, 'owner'), open(browser, s, 'viewer')]), wrong: string[] = []; a.on('pageerror', e => wrong.push(e.message))
   await v.keyboard.press('e'); await v.mouse.click(600, 300); await v.keyboard.press('l'); await drag(v, { x: 600, y: 400 }, 100, 20); await v.keyboard.press('/'); await v.keyboard.type('Why this one?'); await expect(v.getByLabel('Say something beside your cursor')).toHaveValue('Why this one?'); await v.keyboard.press('Escape'); expect(await objects(s)).toEqual([])
   await expect(v.getByRole('button', { name: 'Look of the board' })).toHaveCount(0); await expect(v.getByRole('button', { name: 'Pen', exact: true })).toHaveCount(0)
   await a.keyboard.press('e'); await a.mouse.click(500, 300); await soon(async () => (await objects(s)).map(o => o.type)).toEqual(['text'])
-  const x = await join(s.viewer_token, s.board_id), cursor = { x: 300, y: 200 }; for (const bad of [{ tool: 'constructor' }, { tool: { a: 1 } }, { tool: 'pen', ink: { id: 'k', c: 'toString', w: 99, n: 0.5, p: [1, 2] } }, { ink: { id: 'k', n: null, p: [null, 'a'] } }, { chat: { a: 1 }, pop: { n: {}, e: 'x', x: 'y' } }, { tool: 'laser', cursor: { x: 1, y: 1, down: 'yes' }, pop: 7 }]) { x.provider.awareness!.setLocalState({ cursor, ...bad }); await a.waitForTimeout(150) }
+  const x = await join(s.viewer_token, s.board_id), cursor = { x: 300, y: 200 }; for (const bad of [{ tool: 'constructor' }, { tool: { a: 1 } }, { tool: 'pen', ink: { id: 'k', c: 'toString', w: 99, n: 0.5, p: [1, 2] } }, { ink: { id: 'k', n: null, p: [null, 'a'] } }, { chat: { a: 1 }, pop: { n: {}, e: 'x', x: 'y' } }, { tool: 'laser', cursor: { x: 1, y: 1, down: 'yes' }, pop: 7 }, { tool: 'laser', cursor: { x: 1, y: 1, down: true, n: 1, p: [null, 'a'] } }, { tool: 'laser', cursor: { x: 1, y: 1, down: true, n: 2, p: { length: 4 } } }]) { x.provider.awareness!.setLocalState({ cursor, ...bad }); await a.waitForTimeout(150) }
   x.close(); await a.mouse.click(700, 300); await soon(async () => (await objects(s)).length).toBe(2); expect(wrong).toEqual([])
 })
 

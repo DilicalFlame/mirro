@@ -58,6 +58,8 @@ export function inkPath(pts: Pt[], size: number, marker = false, done = true) {
   const l = getStroke(pts, { size, thinning: marker ? 0 : 0.55, smoothing: 0.55, streamline: marker ? 0.6 : 0.45, simulatePressure: !marker, last: done }) as Pt[]
   return l.length < 3 ? '' : soft(l) + 'Z'
 }
+/** The trail of a laser. The third number of each point is how fresh it is, from 0 to 1: the old end is thin. */
+export function beamPath(pts: [number, number, number][], size: number) { const l = getStroke(pts, { size, thinning: 1, simulatePressure: false, smoothing: 0.5, streamline: 0.3, last: true }) as Pt[]; return l.length < 3 ? '' : soft(l) + 'Z' }
 /** Fewer points for the same line (Ramer, Douglas and Peucker). */
 export function thin(pts: Pt[], eps: number): Pt[] {
   const keep = new Uint8Array(pts.length), todo: Pt[] = [[0, pts.length - 1]]; keep[0] = keep[pts.length - 1] = 1

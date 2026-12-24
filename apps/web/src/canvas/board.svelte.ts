@@ -1,5 +1,5 @@
 import { flushSync } from 'svelte'
-import { MARKER, PEN, SIZE, anchor, boundsOf, centre, connectorPoints, extent, freeSpot, fromExcalidraw, guess, inkBox, inkPath, inside, lowZ, nextZ, objectsOf, overlaps, removal, topZ, valid, type Box, type ObjectJson, type Patch, type Pt } from '@mirro/board'
+import { MARKER, PEN, SIZE, anchor, beamPath, boundsOf, centre, connectorPoints, extent, freeSpot, fromExcalidraw, guess, inkBox, inkPath, inside, lowZ, nextZ, objectsOf, overlaps, removal, topZ, valid, type Box, type ObjectJson, type Patch, type Pt } from '@mirro/board'
 import { LIMITS, PALETTE as FIXED, SHAPES, inkOn, isDark, newId, paletteOf, type BoardObject, type End, type ObjectType, type Shape, type Style } from '@mirro/contracts'
 import { api, blob } from '../lib/api.ts'
 import { Pics } from './pics.ts'
@@ -15,7 +15,11 @@ const FREE: Tool[] = ['comment', 'zoom', 'laser', 'stamp']
 type Drag = { move(e: PointerEvent, p: Pt): void; up(e: PointerEvent, p: Pt): void; cancel?(): void; cursor?: string }
 type Guide = { x?: number; y?: number; a: number; b: number }
 const SNAP = 6, SIDES = ['n', 'e', 's', 'w'] as const, HANDLES: Pt[] = [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]]
+/** Where a laser went, and when. */
+type Beam = { x: number; y: number; t: number }[]
 const shape = (o?: BoardObject | null) => !!o && o.type !== 'connector' && o.type !== 'frame'
+/** Whose laser trail it is, when it is your own. */
+const MINE = -1
 /** What a vote can be given to. */
 export const VOTABLE: ObjectType[] = ['sticky', 'rect', 'ellipse', 'text', 'image']
 /** What a line can be joined to. */
@@ -55,7 +59,7 @@ export class Board {
   #el!: HTMLElement; #keep = false; #opened = false; #offs: (() => void)[] = []; #drag: Drag | null = null; #space = false; #at: Pt | null = null; #atScreen: Pt = [0, 0]
   #touch = new Map<number, Pt>(); #pinch: { d: number; z: number } | null = null; #press: any
   #marquee: Box | null = null; #guides: Guide[] = []; #label: { text: string; x: number; y: number } | null = null; #ghost: Box | null = null; #wire: ObjectJson | null = null; #target: { id: string; side?: string } | null = null
-  #ink: Ink | null = null; #inks = new Map<number, { id: string; pts: Pt[]; c: string; w: number; m: boolean; seen: number }>(); #beams = new Map<number, { x: number; y: number; t: number }[]>(); #pops: { e: string; x: number; y: number; t: number }[] = []; #popped = new Map<number, number>(); #popN = 0
+  #ink: Ink | null = null; #inks = new Map<number, { id: string; pts: Pt[]; c: string; w: number; m: boolean; seen: number }>(); #beams = new Map<number, Beam>(); #seen = new Map<number, number>(); #pops: { e: string; x: number; y: number; t: number }[] = []; #popped = new Map<number, number>(); #popN = 0
   #flash = new Map<string, { until: number; colour: string }>(); #cur = new Map<number, { x: number; y: number; sx: number; sy: number; t: number; f: number; p: Peer }>(); #glide = new Map<string, { fx: number; fy: number; t: number; ms: number }>()
   #fresh: { id: string; by: 'key' | 'click' } | null = null; #sent = 0; #nudge: any; #cam: any; #last = { cursor: 0, view: 0 }; #move: { to: Camera; from: Camera; t: number } | null = null; #clip = 0
 
@@ -150,7 +154,7 @@ export class Board {
   /* ---------- others ---------- */
   #peers(list: Peer[]) {
     const now = performance.now(), here = new Set(list.map(p => p.client))
-    for (const m of [this.#cur, this.#inks, this.#beams, this.#popped]) for (const id of m.keys()) if (!here.has(id)) m.delete(id)
+    for (const m of [this.#cur, this.#inks, this.#beams, this.#seen, this.#popped]) for (const id of m.keys()) if (!here.has(id) && id !== MINE) m.delete(id)
     for (const p of list) {
       this.#extras(p, now); const c = this.#cur.get(p.client); if (!p.cursor) { this.#cur.delete(p.client); continue }
       const { x, y } = p.cursor
@@ -170,6 +174,10 @@ export class Board {
     const last = this.#popped.get(p.client), n = p.pop?.n ?? 0; this.#popped.set(p.client, n)
     if (last !== undefined && n !== last && STAMPS.includes(p.pop?.e as string) && Number.isFinite(p.pop!.x) && Number.isFinite(p.pop!.y)) this.#burst(p.pop!.e, p.pop!.x, p.pop!.y)
   }
+    const l = p.cursor, was = this.#seen.get(p.client)
+    if (l?.down === true && Number.isInteger(l.n) && l.n !== was && Array.isArray(l.p) && l.p.length < 1000 && l.p.every(Number.isFinite)) {
+      this.#seen.set(p.client, l.n!); const trail = this.#beams.get(p.client) ?? [], k = l.p.length / 2; for (let i = 0; i + 1 < l.p.length; i += 2) trail.push({ x: l.p[i], y: l.p[i + 1], t: now - 50 + (50 * (i / 2 + 1)) / k }); this.#beams.set(p.client, trail)
+    } else if (l && !l.down) this.#seen.delete(p.client)
   #burst(e: string, x: number, y: number) { this.#pops.push({ e, x, y, t: performance.now() }); if (this.#pops.length > 40) this.#pops.shift(); this.stage.wake() }
   /** A reaction floats up on every screen. People who can edit leave the stamp behind. */
   stampAt(p: Pt) { const e = this.kit.stamp; this.#burst(e, ...p); this.s.share('pop', { n: ++this.#popN, e, x: Math.round(p[0]), y: Math.round(p[1]) }); if (this.s.canEdit) { this.s.create({ type: 'text', x: Math.round(p[0] - 36), y: Math.round(p[1] - 33), w: 72, h: 66, text: e, style: { size: 48, align: 'center' }, ...this.#in(p) }); this.s.commit() } }
@@ -224,12 +232,14 @@ export class Board {
   #shareCursor(p: Pt | null, down = this.#beaming) {
     if (!p && !this.#mine) return
     this.#mine = p ? { x: Math.round(p[0]), y: Math.round(p[1]), ...(down ? { down } : {}) } : { x: this.#mine!.x, y: this.#mine!.y, off: true }
-    const send = () => { this.#cursorLate = undefined; this.#last.cursor = performance.now(); this.s.share('cursor', this.s.round?.open ? null : this.#mine) }, wait = 50 - (performance.now() - this.#last.cursor)
+    const send = () => { if (this.#mine && this.#beamed.length) { this.#mine = { ...this.#mine, n: ++this.#beamN, p: this.#beamed }; this.#beamed = [] } this.#cursorLate = undefined; this.#last.cursor = performance.now(); this.s.share('cursor', this.s.round?.open ? null : this.#mine) }, wait = 50 - (performance.now() - this.#last.cursor)
     if (wait <= 0) { clearTimeout(this.#cursorLate); send() } else this.#cursorLate ??= setTimeout(send, wait)
   }
   #beaming = false; #mine: Peer['cursor'] = null; #cursorLate: any
 
   /* ---------- the pointer ---------- */
+  /** Where the laser went since the last message, so others see the same line and not a guess. */
+  #beamed: number[] = []; #beamN = 0
   #pt(e: { clientX: number; clientY: number }): Pt { const r = this.#el.getBoundingClientRect(); this.#atScreen = [e.clientX - r.left, e.clientY - r.top]; return this.stage.toWorld(...this.#atScreen) }
   #look() { const m = this.mode; this.cursor = this.#drag?.cursor ?? (this.#space || m === 'hand' ? 'grab' : m === 'zoom' ? 'zoom-in' : m === 'select' ? '' : m === 'text' ? 'text' : this.#held(m)) }
   /** Your own pointer is the tool too, in the colour it writes in. */
@@ -432,7 +442,7 @@ export class Board {
     rub(p); return { cursor: this.#held('eraser'), move: (_, q) => rub(q), up: () => { const l = [...this.stage.faint]; this.stage.faint.clear(); if (l.length) this.remove(l) } }
   }
   #pointing(p: Pt): Drag {
-    const trail: { x: number; y: number; t: number }[] = [], add = (q: Pt) => { trail.push({ x: q[0], y: q[1], t: performance.now() }); this.stage.wake() }, end = () => { this.#beaming = false; if (this.#at) this.#shareCursor(this.#at) }; this.#beams.set(-1, trail); this.#beaming = true; this.#shareCursor(p); add(p)
+    const trail: Beam = [], add = (q: Pt) => { trail.push({ x: q[0], y: q[1], t: performance.now() }); this.#beams.set(MINE, trail); this.#beamed.push(+q[0].toFixed(1), +q[1].toFixed(1)); this.stage.wake() }, end = () => { this.#beaming = false; if (this.#at) this.#shareCursor(this.#at) }; this.#beaming = true; this.#beamed = []; add(p); this.#shareCursor(p)
     return { cursor: this.#held('laser'), move: (_, q) => add(q), up: end, cancel: end }
   }
   /** Asks for a file and puts it where the pointer was. */
@@ -629,8 +639,7 @@ export class Board {
       else stroke(ink.pts, ink.colour, ink.size, ink.marker)
     }
     if (this.slide !== null) { const f = this.slides()[this.slide]; if (f) { c.save(); c.globalAlpha = 0.94; c.fillStyle = P.canvas; c.beginPath(); c.rect(seen.x, seen.y, seen.w, seen.h); c.rect(f.x, f.y, f.w, f.h); c.fill('evenodd'); c.restore() } }
-    if (this.s.synced) for (const k of this.#cur.values()) if (k.p.tool === 'laser' && k.p.cursor?.down) { let l = this.#beams.get(k.p.client); if (!l) this.#beams.set(k.p.client, (l = [])); l.push({ x: k.sx, y: k.sy, t: now }); busy = true }
-    for (const [i, l] of this.#beams) { while (l.length && now - l[0].t > 900) l.shift(); if (!l.length) { this.#beams.delete(i); continue } busy = true; c.save(); c.lineCap = 'round'; for (const [w, col] of [[7, P.red], [2.5, '#fff']] as const) for (let j = 1; j < l.length; j++) { const a = 1 - (now - l[j].t) / 900; c.globalAlpha = a * (w > 3 ? 0.75 : 1); c.strokeStyle = col; c.lineWidth = w * a * px; c.beginPath(); c.moveTo(l[j - 1].x, l[j - 1].y); c.lineTo(l[j].x, l[j].y); c.stroke() } c.restore() }
+    for (const [i, l] of this.#beams) { while (l.length && now - l[0].t > 900) l.shift(); if (!l.length) { this.#beams.delete(i); continue } busy = true; const pts = l.map(q => [q.x, q.y, Math.min(1, 1.4 * (1 - (now - q.t) / 900))] as [number, number, number]); c.save(); c.shadowColor = P.red; c.shadowBlur = 10 * st.dpr; c.fillStyle = P.red; c.fill(new Path2D(beamPath(pts, 9 * px))); c.shadowBlur = 0; c.fillStyle = '#fff'; c.fill(new Path2D(beamPath(pts, 3 * px))); c.restore() }
     this.#pops = this.#pops.filter(p => now - p.t < 1500); for (const p of this.#pops) { busy = true; const t = (now - p.t) / 1500, n = calm() ? 1 : 6; for (let i = 0; i < n; i++) { const s = n === 1 ? 0 : t, turn = i * 2.4; c.save(); c.globalAlpha = Math.min(1, (1 - t) * 2); c.translate(p.x + Math.sin(turn + s * 5) * (14 + i * 6) * px * (0.3 + s), p.y - (1 - (1 - s) ** 2) * (60 + i * 17) * px); c.rotate(Math.sin(turn + s * 6) * 0.3); c.font = `${(20 + (i % 3) * 7) * px}px ${SANS}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(p.e, 0, 0); c.restore() } }
     if (this.s.synced) for (const k of this.#cur.values()) {
       if (this.#chase(k, now)) busy = true
