@@ -7,6 +7,7 @@ import { Pics } from './pics.ts'
 import { calm, first, localKey, plural, toasts, tone, who } from '../lib/app.svelte.ts'
 import { GLYPHS, STAMPS, glyphPaths, pointer } from './glyphs.ts'
 import type { Peer, Session } from '../sync/session.svelte.ts'
+import { Remote } from './remote.svelte.ts'
 import { SANS, Stage, box as roundBox, labelOf, line, measure, tilt, wheel, type Camera } from './stage.ts'
 
 export type Tool = 'select' | 'hand' | 'zoom' | 'pen' | 'marker' | 'eraser' | 'laser' | 'sticky' | 'rect' | 'ellipse' | Shape | 'text' | 'connector' | 'frame' | 'image' | 'table' | 'embed' | 'stamp' | 'comment' | 'voice'
@@ -646,7 +647,7 @@ export class Board {
     const now = { ...(r.title && !o.text ? { text: r.title } : {}), ...(r.src ? { src: r.src } : {}) }; if (Object.keys(now).length) this.s.write({ patch: { [id]: now } }); return !!r.src
   }
   /** Another address is another page: its name and picture go, and its own come. */
-  readdress(id: string, link: string) { const o = this.stage.get(id); if (!o || o.style?.link === link) return; this.shut(id); if (this.mirror?.id === id) this.endMirror(); this.s.edit({ patch: { [id]: { text: '', src: undefined, style: { ...o.style, link } } } }); void this.preview(id) }
+  readdress(id: string, link: string) { const o = this.stage.get(id); if (!o || o.style?.link === link) return; this.shut(id); if (this.web?.id === id) this.endWeb(); if (this.mirror?.id === id) this.endMirror(); this.s.edit({ patch: { [id]: { text: '', src: undefined, style: { ...o.style, link } } } }); void this.preview(id) }
 
   /** A site that refuses to be shown here still opens in a window of its own, and the card can show that window. */
   mirror = $state.raw<{ id: string; stream: MediaStream | null } | null>(null)
@@ -662,15 +663,35 @@ export class Board {
     } catch (e) { if ((e as DOMException).name !== 'NotAllowedError') toasts.fail(e) } // closing the browser's question is an answer too
   }
   endMirror() { this.mirror?.stream?.getTracks().forEach(t => t.stop()); this.mirror = null }
+
+  /** A real page in a browser on our server, which everybody here sees and editors use together. One at a time for each person. */
+  web = $state.raw<Remote | null>(null)
+  /** Who is in the shared page of a card. */
+  inWeb(id: string) { return this.s.people.filter(p => p.web === id) }
+  startWeb(id: string) {
+    const o = this.stage.get(id); if (o?.type !== 'embed') return; if (this.web?.id === id) { this.using = id; return }
+    const first = !this.inWeb(id).length; this.endWeb(); this.shut(id); if (this.mirror?.id === id) this.endMirror()
+    const instead = this.canMirror ? { actions: [{ label: 'Show my own window instead', run: () => this.startMirror(id) }] } : {}
+    this.web = new Remote(this.s.id, o, {
+      note: text => toasts.show(text), copied: text => void navigator.clipboard.writeText(text).catch(() => toasts.show('Your browser did not allow copying')),
+      end: why => { this.endWeb(); if (why === 'closed' || why === 'gone') return
+        toasts.show({ idle: 'The page was closed, because nobody used it for a while', crashed: 'The page stopped working', nobody: 'Nobody has this page open any more', full: 'Too many shared pages are open', failed: 'The shared page did not start', lost: 'The shared page cannot be reached' }[why], why === 'idle' || why === 'nobody' ? {} : { tone: 'bad', ...(why === 'full' ? { detail: 'Close one first.' } : {}), ...instead }) },
+    })
+    this.s.share('web', id); this.stopEdit(); this.using = id; if (this.s.canEdit) this.sel = [id]
+    if (first) toasts.show('Everyone on this board can see and use this page', { detail: 'Only sign in with an account you would share. It is forgotten when the last person leaves.', icon: 'users', ms: 9000 })
+  }
+  /** Back to the board with the keyboard; the page stays open. */
+  leaveWeb() { this.using = null; this.#el?.focus({ preventScroll: true }) }
+  endWeb() { if (!this.web) return; if (this.using === this.web.id) this.using = null; this.web.close(); this.web = null; this.s.share('web', null) }
   /** What the card shows now becomes its picture, for everybody. */
-  async keepPicture(v: HTMLVideoElement) {
-    const id = this.mirror?.id, k = Math.min(1, 1600 / Math.max(v.videoWidth, v.videoHeight)), c = document.createElement('canvas'); if (!id || !v.videoWidth) return
-    c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k); c.getContext('2d')!.drawImage(v, 0, 0, c.width, c.height)
+  async keepPicture(v: HTMLVideoElement | HTMLCanvasElement, id = this.mirror?.id) {
+    const [W, H] = v instanceof HTMLVideoElement ? [v.videoWidth, v.videoHeight] : [v.width, v.height], k = Math.min(1, 1600 / Math.max(W, H)), c = document.createElement('canvas'); if (!id || !W) return
+    c.width = Math.round(W * k); c.height = Math.round(H * k); c.getContext('2d')!.drawImage(v, 0, 0, c.width, c.height)
     try { const data = await new Promise<Blob | null>(r => c.toBlob(r, 'image/webp', 0.86)); if (!data) return; const src = await this.upload(data); this.s.edit({ patch: { [id]: { src } } }); toasts.show('Everyone on this board now sees this picture') } catch (e) { toasts.fail(e) }
   }
   /** Opens a page where it lies, and hands it the pointer. One that cannot be shown here opens in a tab. */
   async use(id: string) {
-    const o = this.stage.get(id); if (o?.type !== 'embed') return; const link = o.style!.link!
+    const o = this.stage.get(id); if (o?.type !== 'embed') return; const link = o.style!.link!; if (this.web?.id === id) { this.using = id; return }
     if (!this.shows(link)) { open(link, '_blank', 'noopener,noreferrer'); return }
     if (!(await this.#reach(id, link)) || this.stage.get(id)?.style?.link !== link) return // the card now says so, and offers a tab
     this.stopEdit(); if (!this.live.includes(id)) this.live = [...this.live, id]; this.using = id; if (this.s.canEdit) this.sel = [id]
