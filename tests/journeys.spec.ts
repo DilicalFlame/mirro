@@ -1,0 +1,113 @@
+import AxeBuilder from '@axe-core/playwright'
+import { expect, test } from '@playwright/test'
+import { add, at, drag, list, objects, open, ready, rest, session, soon } from './browser.ts'
+
+test('J1 share link: a guest writes a note with the keyboard alone, and leaves when the link is turned off', async ({ browser }) => {
+  const s = await session(), link = await rest(s.owner_token, 'POST', `/boards/${s.board_id}/links`, { role: 'editor' }), p = await (await browser.newContext()).newPage()
+  await p.goto(new URL(link.url).pathname); await expect(p.getByLabel('Your name')).toBeFocused()
+  await p.keyboard.type('Tom'); await p.keyboard.press('Enter'); await ready(p)
+  await p.keyboard.press('n'); await p.keyboard.type('First thought'); await p.keyboard.press('Escape')
+  await soon(async () => (await objects(s)).map(o => o.text)).toEqual(['First thought'])
+  await rest(s.owner_token, 'DELETE', '/links/' + link.id)
+  await expect(p.getByText('You cannot open this board')).toBeVisible({ timeout: 5000 })
+})
+
+test('J2 retro: notes are clustered while someone types, and one undo restores every position', async ({ browser }) => {
+  const s = await session(), words = ['CI takes 40 minutes', 'Flaky login test', 'Staging is often broken', 'Specs change mid sprint', 'No owner for docs', 'Freeze specs on Monday', 'Release shipped on time', 'Pairing on the parser', 'New on-call rota works']
+  const notes = await Promise.all(words.map((text, i) => add(s, { type: 'sticky', x: (i % 3) * 200, y: Math.floor(i / 3) * 200, text })))
+  const [ana, ben] = await Promise.all([open(browser, s, 'owner'), open(browser, s, 'editor')])
+  await ana.keyboard.press('Control+a'); await ana.getByRole('button', { name: 'Cluster notes' }).click()
+  await ben.keyboard.press('n'); await ben.keyboard.type('Typed while it runs, all of it', { delay: 40 }); await ben.keyboard.press('Escape')
+  await expect(ana.getByText(/9 notes in \d themes?/)).toBeVisible({ timeout: 15_000 })
+  const after = await objects(s), frames = after.filter(o => o.type === 'frame'); expect(frames.length).toBeGreaterThan(1)
+  for (const n of notes) expect(frames.filter(f => f.id === after.find(o => o.id === n.id)!.frame), n.text).toHaveLength(1)
+  expect(after.map(o => o.text)).toContain('Typed while it runs, all of it'); await expect(list(ben).getByText(/^Frame/)).toHaveCount(frames.length)
+  await ben.getByRole('button', { name: 'Facilitator' }).click(); await ben.getByRole('button', { name: /Clustered 9 notes/ }).click(); await ben.getByRole('button', { name: 'Undo', exact: true }).last().click() // a different person than the one who asked
+  await soon(async () => (await objects(s)).filter(o => notes.some(n => n.id === o.id)).map(o => [o.id, o.x, o.y, o.frame ?? null]).sort()).toEqual(notes.map(n => [n.id, n.x, n.y, null]).sort())
+  for (const p of [ana, ben]) await expect(list(p).getByText(/^Frame/)).toHaveCount(0)
+})
+
+test('J3 offline: edits survive closing the page, and both sides are there afterwards', async ({ browser }) => {
+  const s = await session(), n = await add(s, { type: 'sticky', x: 0, y: 0, text: 'Moved on the train' }), ben = await open(browser, s, 'editor'), c = ben.context()
+  await ben.evaluate(() => navigator.serviceWorker.ready); await ben.waitForTimeout(1500) // the app itself is on the device now
+  await c.setOffline(true); await expect(ben.getByText('You are offline')).toBeVisible()
+  const o = await at(ben, n); await drag(ben, o, 240, 120)
+  for (const t of ['Offline one', 'Offline two']) { await ben.keyboard.press('n'); await ben.keyboard.type(t); await ben.keyboard.press('Escape') }
+  await expect(ben.getByText(/Offline, \d edits? waiting/)).toBeVisible(); await ben.waitForTimeout(600); await ben.close()
+  await add(s, { type: 'sticky', x: 900, y: 0, text: 'Written by the others' })
+  const back = await c.newPage(); await back.goto(`/b/${s.board_id}?token=${s.editor_token}`); await expect(list(back).getByText('Offline two')).toBeAttached({ timeout: 10_000 })
+  await c.setOffline(false); await expect(back.getByText('Back online')).toBeVisible({ timeout: 15_000 }); await expect(list(back).getByText('Written by the others')).toBeAttached()
+  await soon(async () => (await objects(s)).map(o => o.text).sort()).toEqual(['Moved on the train', 'Offline one', 'Offline two', 'Written by the others'])
+  expect((await objects(s)).find(x => x.id === n.id)!.x).toBeGreaterThan(100)
+})
+
+test('J4 diagram: connectors follow shapes, and undo keeps the shape someone renamed', async ({ browser }) => {
+  const s = await session(), [ana, ben] = await Promise.all([open(browser, s, 'owner'), open(browser, s, 'editor')])
+  await ana.keyboard.press('Control+j'); await ana.getByRole('button', { name: /Draw a diagram/ }).click(); await ana.getByLabel('Describe it').fill('Draw the architecture of a URL shortener'); await ana.getByRole('button', { name: 'Draw it' }).click()
+  await expect(ana.getByText('7 shapes and 6 connectors')).toBeVisible({ timeout: 15_000 }); await expect(list(ben).getByText(/^Connector/)).toHaveCount(6)
+  const l = await objects(s), wire = l.find(o => o.type === 'connector')!, a = l.find(o => o.id === wire.from!.id)!
+  await ben.keyboard.press('Shift+1'); let p = await at(ben, a); await drag(ben, p, -60, 90)
+  await soon(async () => { const o = (await objects(s)).find(o => o.id === a.id)!; return Math.hypot(o.x - a.x, o.y - a.y) > 40 }).toBe(true)
+  expect((await objects(s)).find(o => o.id === wire.id)!.from!.id).toBe(a.id)
+  const other = l.find(o => o.type === 'rect' && o.id !== a.id && o.id !== wire.to!.id)!; p = await at(ben, other); await ben.keyboard.press('Escape'); await ben.mouse.dblclick(p.x, p.y); await ben.keyboard.press('Control+a'); await ben.keyboard.type('Renamed by Ben'); await ben.keyboard.press('Escape')
+  await soon(async () => (await objects(s)).map(o => o.text)).toContain('Renamed by Ben')
+  await ana.getByRole('complementary').getByRole('button', { name: 'Undo' }).click()
+  await soon(async () => (await objects(s)).filter(o => o.type !== 'connector').map(o => o.text)).toContain('Renamed by Ben'); await soon(async () => (await objects(s)).length).toBeLessThan(4)
+})
+
+test('J5 restore: a note written offline appears on the restored board', async ({ browser }) => {
+  const s = await session(); await add(s, { type: 'sticky', x: 0, y: 0, text: 'Agreed' }); await rest(s.owner_token, 'POST', `/boards/${s.board_id}/versions`, { name: 'Agreed design' })
+  const [ana, ben] = await Promise.all([open(browser, s, 'owner'), open(browser, s, 'editor')]); await add(s, { type: 'sticky', x: 300, y: 0, text: 'A mistake' })
+  await expect(list(ben).getByText('A mistake')).toBeAttached(); await ben.context().setOffline(true); await ben.keyboard.press('n'); await ben.keyboard.type('Late idea'); await ben.keyboard.press('Escape')
+  await ana.getByRole('link', { name: 'Version history' }).click(); await ana.getByRole('button', { name: /Agreed design/ }).click(); await ana.getByRole('button', { name: 'Restore this version' }).click(); await ana.getByRole('button', { name: 'Restore', exact: true }).click(); await ready(ana)
+  await soon(async () => (await objects(s)).map(o => o.text)).toEqual(['Agreed']); await ben.context().setOffline(false)
+  await soon(async () => (await objects(s)).map(o => o.text).sort()).toEqual(['Agreed', 'Late idea']); await expect(list(ana).getByText('Late idea')).toBeAttached(); await expect(list(ben).getByText('A mistake')).toHaveCount(0)
+})
+
+test('Roles: lowering a role locks the open board, and each role sees only its own tools', async ({ browser }) => {
+  const s = await session(), board = await rest(s.owner_token, 'GET', '/boards/' + s.board_id), ben = (await rest(s.editor_token, 'GET', '/me')).user.id
+  const [p, v, c] = await Promise.all([open(browser, s, 'editor'), open(browser, s, 'viewer'), open(browser, s, 'commenter')]), tool = (q: typeof p, name: string) => q.getByRole('toolbar', { name: 'Tools' }).getByRole('button', { name })
+  await expect(tool(p, 'Sticky note')).toBeVisible(); await expect(tool(v, 'Sticky note')).toHaveCount(0); await expect(tool(v, 'Comment')).toHaveCount(0); await expect(tool(c, 'Comment')).toBeVisible(); await expect(tool(c, 'Sticky note')).toHaveCount(0)
+  await v.keyboard.press('n'); await v.keyboard.type('no'); await v.mouse.dblclick(500, 400); await v.waitForTimeout(400)
+  await rest(s.owner_token, 'PATCH', `/workspaces/${board.workspace.id}/members/${ben}`, { role: 'viewer' }); await rest(s.owner_token, 'PATCH', '/boards/' + s.board_id, { workspace_access: 'viewer' })
+  await expect(tool(p, 'Sticky note')).toHaveCount(0, { timeout: 2000 }); await expect(p.getByText('View only').first()).toBeVisible(); expect(await objects(s)).toEqual([])
+})
+
+test('Own undo: undo takes back my work and never somebody else’s', async ({ browser }) => {
+  const s = await session(), [a, b] = await Promise.all([open(browser, s, 'owner'), open(browser, s, 'editor')])
+  await a.keyboard.press('n'); await a.keyboard.type('By Ana'); await a.keyboard.press('Escape'); await expect(list(b).getByText('By Ana')).toBeAttached()
+  await b.keyboard.press('t'); await b.mouse.click(300, 650); await b.keyboard.type('By Ben'); await b.keyboard.press('Escape'); await expect(list(a).getByText('By Ben')).toBeAttached()
+  for (let i = 0; i < 4; i++) await a.keyboard.press('Control+z')
+  await soon(async () => (await objects(s)).map(o => o.text)).toEqual(['By Ben']); await a.keyboard.press('Control+Shift+z'); await a.keyboard.press('Control+Shift+z')
+  await soon(async () => (await objects(s)).map(o => o.text).sort()).toEqual(['By Ana', 'By Ben'])
+})
+
+test('Comments: a mention reaches the bell, and its link opens the thread', async ({ browser }) => {
+  const s = await session(); await add(s, { type: 'sticky', x: 0, y: 0, text: 'Budget' }); const c = await open(browser, s, 'commenter'), a = await open(browser, s, 'owner'), n = await at(c, { x: 80, y: 80 })
+  await c.keyboard.press('m'); await c.mouse.click(n.x, n.y); await c.keyboard.type('Is this final @Own'); await c.getByRole('option', { name: /Owner/ }).waitFor(); await c.keyboard.press('Enter'); await c.keyboard.type('?'); await c.keyboard.press('Enter')
+  await expect(c.getByRole('complementary').getByText('Is this final')).toBeVisible(); await a.goto('/notifications'); await a.getByRole('link', { name: /mentioned you/ }).click()
+  await expect(a.getByRole('complementary').getByText('Is this final')).toBeVisible(); await expect(a.getByRole('complementary').getByText('On “Budget”')).toBeVisible()
+  await a.getByLabel('Reply', { exact: true }).first().fill('Yes'); await a.keyboard.press('Enter'); await expect(c.getByRole('complementary').getByText('Yes', { exact: true })).toBeVisible()
+})
+
+test('Export: PNG, SVG and PDF are made on the device', async ({ browser }) => {
+  const s = await session(); await add(s, { type: 'sticky', x: 0, y: 0, text: 'Exported' }); const p = await open(browser, s, 'viewer')
+  for (const [f, head] of [['PNG', '\x89PNG'], ['SVG', '<svg'], ['PDF', '%PDF']]) {
+    await p.getByRole('button', { name: 'Export', exact: true }).click(); await p.getByRole('radio', { name: f }).click()
+    const [d] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'Export ' + f }).click()]), chunks: Buffer[] = []; for await (const c of await d.createReadStream()) chunks.push(c as Buffer)
+    expect(d.suggestedFilename()).toMatch(new RegExp(`^Evaluation board, \\d{4}-\\d\\d-\\d\\d\\.${f.toLowerCase()}$`)); expect(Buffer.concat(chunks).subarray(0, 4).toString('latin1')).toBe(head)
+  }
+})
+
+for (const [name, path] of Object.entries({ login: '/login', signup: '/signup', status: '/status', evaluation: '/eval', landing: '/', boards: 'w', members: 'w/members', settings: 'w/settings', notifications: '/notifications', account: '/account', board: 'b', comments: 'b?panel=comments', facilitator: 'b?panel=ai', share: 'b?share=1', export: 'b?export=1', history: 'b/history' }))
+  test(`Accessibility: ${name}`, async ({ browser }) => {
+    const p = await (await browser.newContext({ reducedMotion: 'reduce' })).newPage()
+    if (!['login', 'signup', 'status', 'evaluation', 'landing'].includes(name)) {
+      const s = await session(), w = (await rest(s.owner_token, 'GET', '/me')).workspaces[0].slug; await add(s, { type: 'sticky', x: 0, y: 0, text: 'A note' })
+      await rest(s.commenter_token, 'POST', `/boards/${s.board_id}/threads`, { x: 0, y: 0, body: 'A comment' })
+      const to = path.replace(/^w/, '/w/' + w).replace(/^b/, '/b/' + s.board_id); await p.goto(`/b/${s.board_id}?token=${s.owner_token}`); await ready(p); await p.goto(to) // a token is only taken from a board's address
+      await p.waitForTimeout(1500); expect(new URL(p.url()).pathname, 'the page asked for, not the login page').toBe(to.split('?')[0]); await expect(p.getByLabel('Password')).toHaveCount(0)
+    } else { await p.goto(path); await p.waitForTimeout(1500) }
+    const r = await new AxeBuilder({ page: p }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+    expect(r.violations.filter(v => v.impact === 'serious' || v.impact === 'critical').map(v => `${v.id}: ${v.nodes.slice(0, 4).map(n => n.target.join(' ') + ' ' + (n.any[0]?.message ?? '')).join(' | ')}`)).toEqual([])
+  })
