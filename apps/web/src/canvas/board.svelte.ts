@@ -147,7 +147,7 @@ export class Board {
   fitSel() { this.follow = null; const b = this.box(this.picked()); if (b) this.travel(this.stage.fitTo(b, 96, 2)) }
   /** Brings a box into view without losing the current scale when it already fits. */
   show(b: Box) { if (inside(b, this.stage.view())) return; const u = boundsOf([b, this.stage.view()])!; this.follow = null; this.travel(this.stage.fitTo(u, 24, this.stage.cam.z)) }
-  zoom(k: number) { this.follow = null; const z = this.stage.cam.z * k; this.travel(this.#about(z)) }
+  zoom(k: number) { this.follow = null; const z = (this.#move?.to ?? this.stage.cam).z * k; /* pressed again on the way: it counts from where the view is going */ this.travel(this.#about(z)) }
   zoomTo(z: number) { this.travel(this.#about(z)) }
   #about(z: number): Camera { const { cam, w, h } = this.stage; z = Math.min(4, Math.max(0.05, z)); return { z, x: cam.x + w / 2 / cam.z - w / 2 / z, y: cam.y + h / 2 / cam.z - h / 2 / z } }
   /** Brings objects into view and outlines them for a moment. */
