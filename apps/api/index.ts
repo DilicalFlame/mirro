@@ -7,6 +7,7 @@ import { EVAL, Oops, address, limit, missing, newSession, onError, redis, sql, s
 import { accounts, invites, workspaces } from './accounts.ts'
 import { boards, makeBoard, share } from './boards.ts'
 import { ai, comments, notifications, queue } from './talk.ts'
+import { votes } from './votes.ts'
 
 const app = new Hono<Env>(), ID = process.env.INSTANCE ?? 'api-' + process.pid, PORT = +(process.env.PORT ?? 3000)
 app.onError(onError)
@@ -52,7 +53,7 @@ app.get('/api/status', async c => {
 })
 
 // after the public routes above: these ask who is calling
-for (const r of [accounts, workspaces, invites, share, boards, comments, notifications, ai]) app.route('/api', r as any)
+for (const r of [accounts, workspaces, invites, share, boards, comments, notifications, ai, votes]) app.route('/api', r as any)
 
 /* ---------- housekeeping ---------- */
 async function tidy() {

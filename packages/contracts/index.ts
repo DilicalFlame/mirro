@@ -89,7 +89,10 @@ export type Job = {
 }
 export type Comment = { id: string; author: { id: string; name: string; colour: string } | null; body: string; mentions: string[]; created_at: string; edited_at: string | null }
 export type Thread = { id: string; board_id: string; object_id: string | null; x: number; y: number; source: 'person' | 'facilitator'; job_id: string | null; resolved_at: string | null; comments: Comment[] }
+/** Voting on what is on the board. `totals` stays empty until the round has ended. */
+export type Round = { id: string; each: number; open: boolean; voters: number; totals: Record<string, number> | null }
 export type BoardEvent =
+  | { t: 'vote'; round: Round | null }
   | { t: 'job'; job: Job } | { t: 'thread'; thread: Thread } | { t: 'thread.deleted'; id: string } | { t: 'comment.deleted'; id: string }
   | { t: 'board'; title?: string; trashed?: boolean } | { t: 'refused'; reason: 'invalid_object' | 'board_full' | 'too_large' }
 export type Ticket = { u: string; name: string; colour: string; role: Role; b: string; exp: number }
@@ -119,6 +122,8 @@ export const http = {
   boardPatch: z.object({ title: name.optional(), workspace_access: given.nullable().optional(), trashed: z.boolean().optional() }),
   title: z.object({ title: name.optional() }),
   star: z.object({ starred: z.boolean() }),
+  round: z.object({ each: z.number().int().min(1).max(20) }),
+  vote: z.object({ object_id: z.string().regex(/^[\w-]{1,64}$/), n: z.number().int().min(0).max(20) }),
   access: z.object({ role: given, message: z.string().max(500).optional() }),
   // unknown fields are dropped, sizes default by type: a create never fails on a harmless difference
   object: z.object({ id: z.string().regex(/^[\w-]{1,64}$/).optional(), type: z.enum(OBJECT_TYPES), x: num, y: num, w: num.optional(), h: num.optional(), text: z.string().max(LIMITS.text).optional(), fill: z.enum(FILLS).optional(), frame: z.string().max(64).nullable().optional(), from: end.optional(), to: end.optional(), style: style.optional(), pts: pts.optional(), src: src.optional() }),

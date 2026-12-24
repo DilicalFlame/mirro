@@ -225,3 +225,14 @@ test('shapes, strokes and pictures can be made over REST, and a style that is no
   expect((await make({ type: 'draw' })).status).toBe(400); expect((await make({ type: 'image', src: '../secret' })).status).toBe(400)
   expect((await call(s.editor_token, 'PATCH', `${O}/${r.body.id}`, { style: { shape: 'star' } })).body.style).toEqual({ shape: 'star' })
 })
+
+test('voting: secret until it ends, counted by the server, and open to commenters', async () => {
+  const s = await evalSession(), V = `/api/boards/${s.board_id}/votes`, put = (t: string, id: string, object_id: string, n: number) => call(t, 'PUT', `${V}/${id}`, { object_id, n })
+  expect((await call(s.commenter_token, 'POST', V, { each: 3 })).status).toBe(403); const started = await call(s.editor_token, 'POST', V, { each: 3 }), id = started.body.round.id; expect(started.status).toBe(201); expect((await call(s.owner_token, 'POST', V, { each: 1 })).status).toBe(409)
+  expect((await put(s.viewer_token, id, 'o_1', 1)).status).toBe(403); expect((await put(s.commenter_token, id, 'o_1', 2)).body).toMatchObject({ mine: { o_1: 2 }, round: { voters: 1, totals: null } })
+  const many = await Promise.all(['o_2', 'o_3', 'o_4'].map(o => put(s.commenter_token, id, o, 1))); expect(many.map(r => r.status).sort()).toEqual([200, 409, 409]) // at the same moment, and still three in all
+  await put(s.owner_token, id, 'o_1', 1); const seen = (await call(s.viewer_token, 'GET', V)).body; expect(seen).toMatchObject({ mine: {}, round: { open: true, voters: 2, totals: null } })
+  expect((await call(s.commenter_token, 'POST', `${V}/${id}/end`)).status).toBe(403); expect((await call(s.editor_token, 'POST', `${V}/${id}/end`)).body.round).toMatchObject({ open: false, totals: { o_1: 3 } }); expect((await put(s.owner_token, id, 'o_1', 2)).status).toBe(409)
+  const other = await evalSession(); expect((await put(other.owner_token, id, 'o_1', 1)).status).toBe(404); expect((await call(other.owner_token, 'DELETE', `/api/boards/${other.board_id}/votes/${id}`)).status).toBe(204); expect((await call(s.viewer_token, 'GET', V)).body.round.totals).toMatchObject({ o_1: 3 })
+  expect((await call(s.editor_token, 'POST', V, { each: 5 })).status).toBe(201); expect((await call(s.editor_token, 'GET', V)).body).toMatchObject({ mine: {}, round: { each: 5, open: true } })
+})
