@@ -5,7 +5,9 @@ import { outline } from '@mirro/board'
    so a cursor always shows what its owner is holding. `at` is the point that does the work. */
 export type Glyph = { d: string; at: [number, number]; /** drawn as a line, not filled */ line?: boolean; /** thin lines on top, in the opposite colour */ more?: string }
 const hand = 'M7.8 12V6.200a1.450 1.450 0 0 1 2.900 0V4.800a1.450 1.450 0 0 1 2.900 0V6.200a1.450 1.450 0 0 1 2.900 0V8a1.400 1.400 0 0 1 2.800 0v6c0 4-2.300 6.600-6 6.600-2.900 0-4.400-1.300-5.700-4L4.600 12.800a1.500 1.500 0 0 1 2.500-1.500z'
-const shape = (s?: Shape): Glyph => ({ d: 'M' + outline({ x: 4, y: 4, w: 16, h: 16, type: 'rect', style: { shape: s } }).pts.map(p => p.map(n => +n.toFixed(2)).join(' ')).join('L') + 'Z', at: [4, 4] })
+const BOX: Partial<Record<Shape, [number, number, number, number]>> = { pill: [2, 7, 20, 10], hexagon: [2, 4, 20, 16], cylinder: [5, 3, 14, 18], diamond: [2.5, 2.5, 19, 19], star: [2.5, 2.5, 19, 19], triangle: [3, 4, 18, 16] }
+const path = (pts: [number, number][]) => 'M' + pts.map(p => p.map(n => +n.toFixed(2)).join(' ')).join('L')
+const shape = (s: Shape): Glyph => { const [x, y, w, h] = BOX[s] ?? [4, 4, 16, 16], { pts, inner } = outline({ x, y, w, h, type: 'rect', style: { shape: s } }); return { d: path(pts) + 'Z', at: [x, y], ...(inner ? { more: path(inner) } : {}) } }
 export const GLYPHS: Record<string, Glyph> = {
   select: { d: 'M4 2.500L9.800 22l3.800-8.100 8.200-3.200z', at: [4, 2.5] },
   hand: { d: hand, at: [12, 12], more: 'M10.700 11V6.200M13.600 11V5.800M16.500 11.500V7' },
@@ -23,7 +25,7 @@ export const GLYPHS: Record<string, Glyph> = {
   comment: { d: 'M5.500 3h14a2 2 0 0 1 2 2v9.500a2 2 0 0 1-2 2h-10l-6 5V5a2 2 0 0 1 2-2z', at: [3.5, 21.5], more: 'M8 8h9M8 11.500h6' },
   voice: { d: 'M12 2.500a3.300 3.300 0 0 1 3.300 3.300v5.400a3.300 3.300 0 0 1-6.600 0V5.800A3.300 3.300 0 0 1 12 2.500zM5.500 11h1.900a4.600 4.600 0 0 0 9.200 0h1.900a6.500 6.500 0 0 1-5.500 6.400V21h-2v-3.600A6.500 6.500 0 0 1 5.500 11z', at: [12, 12] },
   rect: { d: 'M5.500 4h13A1.500 1.500 0 0 1 20 5.500v13a1.500 1.500 0 0 1-1.500 1.500h-13A1.500 1.500 0 0 1 4 18.500v-13A1.500 1.500 0 0 1 5.500 4z', at: [4, 4] },
-  ellipse: { d: 'M12 4a8 8 0 1 0 .01 0z', at: [4, 4] },
+  ellipse: { d: 'M12 4.500a9.500 7.500 0 1 0 .01 0z', at: [2.5, 4.5] },
   ...Object.fromEntries(SHAPES.map(s => [s, shape(s)])),
 }
 /** Reactions and stamps. Only these travel between people. */

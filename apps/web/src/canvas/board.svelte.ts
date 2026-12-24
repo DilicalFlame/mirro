@@ -9,17 +9,19 @@ import type { Peer, Session } from '../sync/session.svelte.ts'
 import { SANS, Stage, box as roundBox, labelOf, line, measure, wheel, type Camera } from './stage.ts'
 
 export type Tool = 'select' | 'hand' | 'zoom' | 'pen' | 'marker' | 'eraser' | 'laser' | 'sticky' | 'rect' | 'ellipse' | Shape | 'text' | 'connector' | 'frame' | 'image' | 'stamp' | 'comment' | 'voice'
-export const DRAWS: Tool[] = ['pen', 'marker', 'eraser', 'laser'], FORMS: Tool[] = ['rect', 'ellipse', ...SHAPES]
+export const DRAWS: Tool[] = ['pen', 'marker'], FORMS: Tool[] = ['rect', 'ellipse', ...SHAPES]
 /** Tools that change nothing on the board, so everybody may use them. */
 const FREE: Tool[] = ['comment', 'zoom', 'laser', 'stamp']
+/** Tools that stay in the hand until another is taken. */
+const STAYS: Tool[] = [...DRAWS, 'eraser', 'laser', 'stamp']
 type Drag = { move(e: PointerEvent, p: Pt): void; up(e: PointerEvent, p: Pt): void; cancel?(): void; cursor?: string }
-type Guide = { x?: number; y?: number; a: number; b: number }
-const SNAP = 6, SIDES = ['n', 'e', 's', 'w'] as const, HANDLES: Pt[] = [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]]
 /** Where a laser went, and when. */
 type Beam = { x: number; y: number; t: number }[]
-const shape = (o?: BoardObject | null) => !!o && o.type !== 'connector' && o.type !== 'frame'
+type Guide = { x?: number; y?: number; a: number; b: number }
 /** Whose laser trail it is, when it is your own. */
 const MINE = -1
+const SNAP = 6, SIDES = ['n', 'e', 's', 'w'] as const, HANDLES: Pt[] = [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]]
+const shape = (o?: BoardObject | null) => !!o && o.type !== 'connector' && o.type !== 'frame'
 /** What a vote can be given to. */
 export const VOTABLE: ObjectType[] = ['sticky', 'rect', 'ellipse', 'text', 'image']
 /** What a line can be joined to. */
@@ -65,6 +67,7 @@ export class Board {
 
   constructor(s: Session) {
     this.s = s; s.onObjects = this.#changed
+    if (!DRAWS.includes(this.kit.draw)) this.kit.draw = 'pen' // the eraser and the laser used to be kept here
     s.onReport = (r, got) => { this.merged = r; this.flash(got, 3000, this.stage.pal['cobalt-mid']) }
     s.onKept = ids => this.flash(ids, 4000)
   }
@@ -171,13 +174,13 @@ export class Board {
       const i = had?.id === k.id ? had : { id: k.id, pts: [] as Pt[], c: String(k.c), w: Math.min(3, Math.max(1, k.w | 0)), m: !!k.m, seen: now }
       if (k.n <= i.pts.length && i.pts.length < 20_000) { i.pts.length = k.n; for (let j = 0; j + 1 < k.p.length; j += 2) i.pts.push([k.p[j], k.p[j + 1]]) } i.seen = now; this.#inks.set(p.client, i)
     } else if (had) this.#inks.delete(p.client)
-    const last = this.#popped.get(p.client), n = p.pop?.n ?? 0; this.#popped.set(p.client, n)
-    if (last !== undefined && n !== last && STAMPS.includes(p.pop?.e as string) && Number.isFinite(p.pop!.x) && Number.isFinite(p.pop!.y)) this.#burst(p.pop!.e, p.pop!.x, p.pop!.y)
-  }
     const l = p.cursor, was = this.#seen.get(p.client)
     if (l?.down === true && Number.isInteger(l.n) && l.n !== was && Array.isArray(l.p) && l.p.length < 1000 && l.p.every(Number.isFinite)) {
       this.#seen.set(p.client, l.n!); const trail = this.#beams.get(p.client) ?? [], k = l.p.length / 2; for (let i = 0; i + 1 < l.p.length; i += 2) trail.push({ x: l.p[i], y: l.p[i + 1], t: now - 50 + (50 * (i / 2 + 1)) / k }); this.#beams.set(p.client, trail)
     } else if (l && !l.down) this.#seen.delete(p.client)
+    const last = this.#popped.get(p.client), n = p.pop?.n ?? 0; this.#popped.set(p.client, n)
+    if (last !== undefined && n !== last && STAMPS.includes(p.pop?.e as string) && Number.isFinite(p.pop!.x) && Number.isFinite(p.pop!.y)) this.#burst(p.pop!.e, p.pop!.x, p.pop!.y)
+  }
   #burst(e: string, x: number, y: number) { this.#pops.push({ e, x, y, t: performance.now() }); if (this.#pops.length > 40) this.#pops.shift(); this.stage.wake() }
   /** A reaction floats up on every screen. People who can edit leave the stamp behind. */
   stampAt(p: Pt) { const e = this.kit.stamp; this.#burst(e, ...p); this.s.share('pop', { n: ++this.#popN, e, x: Math.round(p[0]), y: Math.round(p[1]) }); if (this.s.canEdit) { this.s.create({ type: 'text', x: Math.round(p[0] - 36), y: Math.round(p[1] - 33), w: 72, h: 66, text: e, style: { size: 48, align: 'center' }, ...this.#in(p) }); this.s.commit() } }
@@ -235,16 +238,16 @@ export class Board {
     const send = () => { if (this.#mine && this.#beamed.length) { this.#mine = { ...this.#mine, n: ++this.#beamN, p: this.#beamed }; this.#beamed = [] } this.#cursorLate = undefined; this.#last.cursor = performance.now(); this.s.share('cursor', this.s.round?.open ? null : this.#mine) }, wait = 50 - (performance.now() - this.#last.cursor)
     if (wait <= 0) { clearTimeout(this.#cursorLate); send() } else this.#cursorLate ??= setTimeout(send, wait)
   }
+  /** Where the laser went since the last message, so others see the same line and not a guess. */
+  #beamed: number[] = []; #beamN = 0
   #beaming = false; #mine: Peer['cursor'] = null; #cursorLate: any
 
   /* ---------- the pointer ---------- */
-  /** Where the laser went since the last message, so others see the same line and not a guess. */
-  #beamed: number[] = []; #beamN = 0
   #pt(e: { clientX: number; clientY: number }): Pt { const r = this.#el.getBoundingClientRect(); this.#atScreen = [e.clientX - r.left, e.clientY - r.top]; return this.stage.toWorld(...this.#atScreen) }
   #look() { const m = this.mode; this.cursor = this.#drag?.cursor ?? (this.#space || m === 'hand' ? 'grab' : m === 'zoom' ? 'zoom-in' : m === 'select' ? '' : m === 'text' ? 'text' : this.#held(m)) }
   /** Your own pointer is the tool too, in the colour it writes in. */
   #held(m: Tool) { const P = this.stage?.pal ?? FIXED; return pointer(m === 'stamp' ? this.kit.stamp : m, P[m === 'pen' ? this.kit.pen : m === 'marker' ? this.kit.marker : m === 'laser' ? 'red' : m === 'sticky' ? this.fill : 'ink'] ?? P.ink, P.canvas) }
-  pick(t: Tool, keep = false) { this.stopEdit(); this.tool = t; this.#keep = keep || t === 'stamp' || DRAWS.includes(t); if (DRAWS.includes(t)) this.kit.draw = t; if (FORMS.includes(t)) this.kit.form = t; if (this.chat !== null) this.say(null); if (t !== 'select') this.sel = []; if (t !== 'comment') this.comment = null; this.#look() }
+  pick(t: Tool, keep = false) { this.stopEdit(); this.tool = t; this.#keep = keep || STAYS.includes(t); if (DRAWS.includes(t)) this.kit.draw = t; if (FORMS.includes(t)) this.kit.form = t; if (this.chat !== null) this.say(null); if (t !== 'select') this.sel = []; if (t !== 'comment') this.comment = null; this.#look() }
   #used() { if (!this.#keep) this.tool = 'select'; this.#look() }
 
   #down = (e: PointerEvent) => {

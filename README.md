@@ -4,7 +4,7 @@ A shared whiteboard for retros, brainstorms and system design. Everyone edits at
 
 **On a board**
 
-- Draw with a pen, marker, eraser and laser. Hold still at the end of a stroke and it becomes a clean shape or line.
+- Draw with a pen or marker, rub out with the eraser, and point with the laser. Hold still at the end of a stroke and it becomes a clean shape or line.
 - Notes in eight colours, nine shapes, connectors, frames, pictures (paste, drop or pick) and stamps. `Ctrl` and an arrow key grows a flowchart.
 - Everybody sees each other's cursor as the tool in hand, strokes while they are drawn, and what someone writes beside their cursor (`/`).
 - Five themes, four backgrounds and a hand-drawn look belong to the board. Light or dark belongs to each person.
