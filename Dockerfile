@@ -1,4 +1,4 @@
-# Three images: `app` runs the API, sync, worker and migrations; `web` is Caddy with the built files; `browser` is app with a Chromium for shared pages.
+# Three images: `app` runs the API, sync, worker and migrations; `web` is Caddy with the built files; `browser` runs shared pages in a Chromium.
 FROM node:24-slim AS base
 RUN npm i -g pnpm@11.9.0
 WORKDIR /app
@@ -32,9 +32,11 @@ COPY apps/sync apps/sync
 COPY apps/worker apps/worker
 USER node
 
-FROM app AS browser
-USER root
-ENV PLAYWRIGHT_BROWSERS_PATH=/browsers BROWSER_CHANNEL=chromium
+# From base, and the code last: a change to the code does not download Chromium again.
+FROM base AS browser
+ENV NODE_ENV=production PLAYWRIGHT_BROWSERS_PATH=/browsers BROWSER_CHANNEL=chromium
+RUN pnpm install --frozen-lockfile --filter '@mirro/browser...' && pnpm store prune
 RUN node apps/browser/node_modules/playwright-core/cli.js install --with-deps --no-shell chromium && rm -rf /var/lib/apt/lists/*
+COPY packages packages
 COPY apps/browser apps/browser
 USER node
