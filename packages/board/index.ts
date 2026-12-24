@@ -1,6 +1,6 @@
 export * from './doc.ts'
 export * from './geometry.ts'
 export * from './layout.ts'
-export { LINE, MARKER, PEN, guess, inkBox, inkPath, inkPoints, lineWidth, outline, shapeOf, shapePath, within as insideOutline } from './shapes.ts'
+export { LINE, MARKER, PEN, guess, inkBox, inkPath, inkPoints, lineWidth, outline, rough, shapeOf, shapePath, within as insideOutline } from './shapes.ts'
 export * from './svg.ts'
 export * from './templates.ts'
