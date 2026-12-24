@@ -45,6 +45,18 @@ services:
     <<: *app
     command: node apps/worker/index.ts
     environment: { <<: *env, ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}", AI_MODEL: "${AI_MODEL:-claude-sonnet-5-6}", AI_FAKE: "${AI_FAKE:-0}" } # the only service that gets the key
+  browser: # shared pages. It runs strangers' code, so it gets no database, and its pages reach the public internet only
+    <<: *app
+    image: ${REGISTRY:-}mirro-browser:${TAG:-latest}
+    build: { context: ., target: browser }
+    command: node apps/browser/index.ts
+    depends_on: { redis: { condition: service_started } }
+    environment: { PUBLIC_URL: "${PUBLIC_URL:-http://localhost}", REDIS_URL: "redis://redis:6379", TICKET_SECRET: "${TICKET_SECRET}", INTERNAL_KEY: "${INTERNAL_KEY}", BROWSER_PAGES: "${BROWSER_PAGES:-4}" }
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true", "seccomp:unconfined"] # Chromium builds its own, stricter sandbox, which Docker's usual filter forbids
+    mem_limit: 3g
+    pids_limit: 1500
+    healthcheck: { <<: *health, test: ["CMD", "node", "-e", "fetch('http://localhost:4100/healthz').then(r=>process.exit(+!r.ok),()=>process.exit(1))"] }
   postgres:
     image: postgres:18
     restart: always

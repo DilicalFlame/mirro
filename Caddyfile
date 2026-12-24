@@ -16,6 +16,9 @@
 			health_interval 2s
 		}
 	}
+	handle /browse {
+		reverse_proxy browser:4100
+	}
 	@api path /api/* /healthz /readyz
 	handle @api {
 		reverse_proxy api-1:3000 api-2:3000 {

@@ -34,11 +34,11 @@ jobs:
             for k in POSTGRES_PASSWORD TICKET_SECRET INTERNAL_KEY; do echo "$k=$(openssl rand -hex 32)"; done; } > .env
       - run: docker compose up -d --build --wait
       - run: docker compose exec -T api-1 node db/smoke.ts
-      - name: Document, contract and facilitator
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Document, contract, facilitator and shared browser
         run: BASE=http://localhost pnpm test
       - name: Storm, with a sync instance stopped in the middle
         run: BASE=http://localhost KILL="docker compose stop sync-1" pnpm test:storm && docker compose start sync-1
-      - run: pnpm exec playwright install --with-deps chromium
       - name: Browsers
         run: BASE=http://localhost pnpm test:e2e
       - if: failure()
