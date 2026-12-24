@@ -8,7 +8,7 @@
   const up = $derived(id === 'signup'), next = $derived(safeNext(router.q('next'))), other = $derived((up ? '/login' : '/signup') + location.search)
   let v = $state({ name: '', email: '', password: '' }), errs = $state<Record<string, string>>({}), top = $state(''), busy = $state(false), show = $state(false), from = $state(''), form: HTMLFormElement
   $effect(() => { document.title = up ? 'Create your account · Mirro' : 'Log in · Mirro' })
-  $effect(() => { const t = next && /^\/invite\/([\w-]+)/.exec(next)?.[1]; if (t) api('GET', '/invites/' + t).then(i => { from = `Invited to ${i.workspace} by ${i.invited_by}`; if (i.email && !v.email) v.email = i.email }).catch(() => {}) })
+  $effect(() => { const t = next && /^\/invite\/([\w-]+)/.exec(next)?.[1]; if (t) api('GET', '/invites/' + t).then(i => { from = `Invited to ${i.board?.title ?? i.workspace} by ${i.invited_by}`; if (i.email && !v.email) v.email = i.email }).catch(() => {}) })
   function check(f?: string) { // rules appear when a field is left, below that field
     const r = (up ? http.signup : http.login).safeParse(v), all: Record<string, string> = {}
     if (!r.success) for (const i of r.error.issues) all[String(i.path[0])] ??= String(i.path[0]) === 'name' ? 'Enter your name' : i.message
@@ -20,7 +20,7 @@
   async function send(e: Event) {
     e.preventDefault(); top = ''; if (!check()) return first()
     busy = true
-    try { await api('POST', up ? '/auth/signup' : '/auth/login', up ? v : { email: v.email, password: v.password }); sessionStorage.removeItem('mirro_token'); await who.load(true); if (!next) { const t = router.q('template'), w = who.me!.workspaces[0]; router.go(w ? `/w/${w.slug}${t ? `?new=1&template=${t}` : ''}` : '/w/new' + (t ? '?template=' + t : ''), true) } }
+    try { await api('POST', up ? '/auth/signup' : '/auth/login', up ? v : { email: v.email, password: v.password }); sessionStorage.removeItem('mirro_token'); await who.load(true); if (!next) { const t = router.q('template'), w = who.me!.workspaces[0]; router.go(w ? `/w/${w.slug}${t ? `?new=1&template=${t}` : ''}` : who.me!.shared && !t ? '/shared' : '/w/new' + (t ? '?template=' + t : ''), true) } }
     catch (x) { const e = x as ApiError; if (e.status === 0) top = 'You are offline. What you typed is kept, so try again when the connection returns.'; else if (Object.keys(e.fields).length) { errs = e.fields; first() } else { top = e.message; if (!up) { v.password = ''; setTimeout(() => form.querySelector<HTMLInputElement>('[name=password]')?.focus()) } } }
     busy = false
   }

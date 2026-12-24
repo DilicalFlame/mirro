@@ -11,7 +11,7 @@
     if (p.length === 1 && (p[0] === 'signup' || p[0] === 'login')) return { page: 'auth', key: p[0], open: true }
     if (p[0] === 'w' && p[1] === 'new') return { page: 'new' }
     if (p[0] === 'w' && p[1] && ['', 'members', 'settings'].includes(p[2] ?? '')) return { page: 'space', slug: p[1], tab: p[2] || 'boards' }
-    if (p.length === 1 && ['notifications', 'account'].includes(p[0])) return { page: 'space', tab: p[0] }
+    if (p.length === 1 && ['notifications', 'account', 'shared'].includes(p[0])) return { page: 'space', tab: p[0] }
     if (p[0] === 'invite' && p[1]) return { page: 'invite', key: p[1], open: true }; if (p[0] === 's' && p[1]) return { page: 'share', key: p[1], open: true }
     if (p[0] === 'b' && p[1]) return p[2] === 'history' ? { page: 'history', key: p[1] } : { page: 'board', key: p[1] }
     if (p[0] === 'eval' || p[0] === 'status') return { page: p[0], open: true }
@@ -20,7 +20,7 @@
   void who.load().then(() => dropOld())
   // a signed-out visitor to a private page signs in and comes back
   $effect(() => { if (!who.ready) return; if (!at.open && !who.me) router.go('/login?next=' + encodeURIComponent(location.pathname + location.search), true); if (at.page === 'auth' && who.me && !who.me.user.guest) router.go(safeNext(router.q('next')) ?? home(), true) })
-  const home = () => { const w = who.me?.workspaces.find(w => w.slug === localStorage.getItem('mirro:last')) ?? who.me?.workspaces[0]; return w ? `/w/${w.slug}` : '/w/new' }
+  const home = () => { const w = who.me?.workspaces.find(w => w.slug === localStorage.getItem('mirro:last')) ?? who.me?.workspaces[0]; return w ? `/w/${w.slug}` : who.me?.shared ? '/shared' : '/w/new' }
   let search = $state(false)
   const page = $derived(at.page), load = $derived.by(() => { const p = page; return S[p]?.().then(m => ({ C: m.default, p })) }) // by name, so a new query does not load the page again
 </script>

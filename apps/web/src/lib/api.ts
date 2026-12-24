@@ -34,4 +34,4 @@ export function events(on: (e: any) => void) {
   })()
   return () => { stop.abort(); document.removeEventListener('visibilitychange', seen) }
 }
-export type Me = { user: { id: string; name: string; email: string | null; colour: string; guest: boolean; notify: Record<string, boolean> }; workspaces: { id: string; slug: string; name: string; role: Role }[]; unread: number }
+export type Me = { user: { id: string; name: string; email: string | null; colour: string; guest: boolean; notify: Record<string, boolean> }; workspaces: { id: string; slug: string; name: string; role: Role }[]; /** boards outside those workspaces */ shared?: boolean; unread: number }

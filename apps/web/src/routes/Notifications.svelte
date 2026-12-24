@@ -5,7 +5,7 @@
   let items = $state.raw<any[] | null>(null), next = $state<string | null>(null), kind = $state('')
   async function load(more = false) { const k = kind; try { const r = await api('GET', '/notifications?' + new URLSearchParams({ ...(k ? { kind: k } : {}), ...(more && next ? { cursor: next } : {}) })); if (k !== kind) return; items = more ? [...items!, ...r.items] : r.items; next = r.next } catch (e) { items ??= []; toasts.fail(e) } }
   $effect(() => { void kind; void load(); const f = (e: any) => { if (e.t === 'notification' || e.t === 'again') void load() }; who.heard.add(f); return () => who.heard.delete(f) })
-  const did = (n: any) => ({ mention: 'mentioned you in', reply: 'replied in', access: 'asks for access to', invite: 'invited you to' } as any)[n.kind]
+  const did = (n: any) => ({ mention: 'mentioned you in', reply: 'replied in', access: 'asks for access to', added: 'added you to', invite: 'invited you to' } as any)[n.kind]
   const to = (n: any) => n.link ?? (n.board ? `/b/${n.board.id}${n.thread_id ? `?thread=${n.thread_id}` : n.kind === 'job' ? '?panel=ai' : ''}` : '/notifications')
   const read = async (ids?: string[]) => { items = items!.map(n => (!ids || ids.includes(n.id) ? { ...n, read_at: n.read_at ?? 'now' } : n)); const r = await api('POST', '/notifications/read', ids ? { ids } : {}).catch(() => null); if (r) who.me = { ...who.me!, unread: r.unread } }
 </script>
