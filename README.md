@@ -41,6 +41,7 @@ The landing page is `landing/`, plain files with no build step. It is served at 
 - **One path for writes.** REST calls and the facilitator hand their changes to the sync service, so they meet live edits under the same merge rules, undo and permissions.
 - **Two sync instances** relay through Redis. Losing one costs its clients a reconnect and no edits.
 - **Roles are checked on the server** for each REST call and each socket. Lowering a role changes open boards at once.
+- **A board can be shared on its own.** Its owners invite by email, answer requests for access or copy a link, from the board or the list of boards. Those people see that board and nothing else of the workspace.
 - **The facilitator proposes, code decides.** The model returns a small JSON answer; code checks it, places everything and applies it as one change that anybody can undo. An undo keeps whatever people have changed since.
 
 | Folder | |
@@ -81,7 +82,7 @@ KILL="docker compose stop sync-1" BASE=http://localhost pnpm test:storm    # and
 
 - One server is one point of failure. Postgres and Redis run once.
 - 10,000 objects and 100 people per board are enforced limits; tests go up to 2,000 objects and seven clients.
-- There is no email. Invitations are links to copy, and there is no password reset by mail.
+- There is no email. Invitations are links to copy, and there is no password reset by mail. Addresses are not verified either: inviting an email lets in whoever signed up with it.
 - Voice notes use the browser's own speech recognition, so they are missing where a browser has none, and some browsers send the audio to their vendor.
 - PDFs use Helvetica. Text outside Latin scripts prints correctly in PNG and SVG only.
 - Across a workspace, search matches board titles. The text of notes is searched inside an open board.
@@ -90,5 +91,6 @@ KILL="docker compose stop sync-1" BASE=http://localhost pnpm test:storm    # and
 
 - Heartbeats are kept in Redis sorted sets, and each board has a home instance for REST writes, chosen by hashing, so a read straight after a write sees it.
 - Who came in through which link is a table of its own instead of a column on the session: one person can use several links.
-- Invitations last 14 days.
+- Invitations last 14 days, and one can be for a single board. The specification adds only workspace members to a board.
+- Cursors stay, dimmed, when a pointer leaves the canvas, and names fade only when more than eight people are here.
 - A tab in the background closes its event stream and catches up when it is shown, because browsers allow six connections per host.
