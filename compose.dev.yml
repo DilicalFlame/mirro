@@ -1,0 +1,13 @@
+# Postgres and Redis for development, on ports that stay out of the way of others.
+name: mirro-dev
+services:
+  postgres:
+    image: postgres:18
+    environment: { POSTGRES_USER: mirro, POSTGRES_PASSWORD: mirro, POSTGRES_DB: mirro }
+    ports: ["127.0.0.1:5433:5432"]
+    volumes: ["pg:/var/lib/postgresql"]
+  redis:
+    image: redis:8
+    command: redis-server --maxmemory-policy noeviction --save ""
+    ports: ["127.0.0.1:6380:6379"]
+volumes: { pg: {} }
