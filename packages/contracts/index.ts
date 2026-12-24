@@ -78,7 +78,7 @@ export type Shape = (typeof SHAPES)[number]
 export type Style = { /** a rectangle drawn as something else */ shape?: Shape; stroke?: (typeof STROKES)[number]; width?: 1 | 2 | 3; marker?: boolean; arrow?: 'end' | 'both' | 'none'; route?: 'elbow' | 'straight' | 'curve'; dash?: boolean; bold?: boolean; align?: 'left' | 'center'; size?: number; link?: string; locked?: boolean; lineage?: string[] }
 export type BoardObject = {
   id: string; type: ObjectType; x: number; y: number; w: number; h: number; text: string; fill: string; z: string
-  frame?: string; from?: End; to?: End; style?: Style; /** a drawing: x, y, x, y … in ten-thousandths of its box */ pts?: number[]; /** a picture: the id of its file */ src?: string; by: string; at: string; created_by: string
+  frame?: string; from?: End; to?: End; style?: Style; /** a drawing: x, y, x, y … in ten-thousandths of its box */ pts?: number[]; /** a picture: the id of its file */ src?: string; /** degrees clockwise, about its middle; lines and frames stay upright */ turn?: number; by: string; at: string; created_by: string
 }
 export type Person = { id: string; name: string; colour: string; role: Role }
 export type JobKind = 'cluster' | 'diagram' | 'summary' | 'critique'
@@ -106,6 +106,7 @@ const email = z.string().trim().toLowerCase().pipe(z.email('Enter a full email a
 const mentions = z.array(z.string().max(64)).max(20).optional()
 // a style value that is not known is left out, like an unknown field
 const maybe = <T extends z.ZodType>(t: T) => t.optional().catch(undefined)
+const turn = z.number().min(-360).max(360)
 const style = z.object({ shape: maybe(z.enum(SHAPES)), stroke: maybe(z.enum(STROKES)), width: maybe(z.union([z.literal(1), z.literal(2), z.literal(3)])), marker: maybe(z.boolean()), arrow: maybe(z.enum(['end', 'both', 'none'])), route: maybe(z.enum(['elbow', 'straight', 'curve'])), dash: maybe(z.boolean()), bold: maybe(z.boolean()), align: maybe(z.enum(['left', 'center'])), size: maybe(z.number().min(8).max(200)), link: maybe(z.string().max(2000).regex(/^https?:\/\//i)), locked: maybe(z.boolean()) })
 const pts = z.array(z.number().int().min(0).max(10_000)).min(4).max(LIMITS.points), src = z.string().regex(/^f_[0-9a-f]{32}$/)
 export const http = {
@@ -126,8 +127,8 @@ export const http = {
   vote: z.object({ object_id: z.string().regex(/^[\w-]{1,64}$/), n: z.number().int().min(0).max(20) }),
   access: z.object({ role: given, message: z.string().max(500).optional() }),
   // unknown fields are dropped, sizes default by type: a create never fails on a harmless difference
-  object: z.object({ id: z.string().regex(/^[\w-]{1,64}$/).optional(), type: z.enum(OBJECT_TYPES), x: num, y: num, w: num.optional(), h: num.optional(), text: z.string().max(LIMITS.text).optional(), fill: z.enum(FILLS).optional(), frame: z.string().max(64).nullable().optional(), from: end.optional(), to: end.optional(), style: style.optional(), pts: pts.optional(), src: src.optional() }),
-  objectPatch: z.object({ x: num, y: num, w: num, h: num, text: z.string().max(LIMITS.text), fill: z.enum(FILLS), z: z.string().regex(/^[0-9A-Za-z]{1,200}$/), frame: z.string().max(64).nullable(), from: end, to: end, style }).partial(),
+  object: z.object({ id: z.string().regex(/^[\w-]{1,64}$/).optional(), type: z.enum(OBJECT_TYPES), x: num, y: num, w: num.optional(), h: num.optional(), text: z.string().max(LIMITS.text).optional(), fill: z.enum(FILLS).optional(), frame: z.string().max(64).nullable().optional(), from: end.optional(), to: end.optional(), style: style.optional(), pts: pts.optional(), src: src.optional(), turn: turn.optional() }),
+  objectPatch: z.object({ x: num, y: num, w: num, h: num, text: z.string().max(LIMITS.text), fill: z.enum(FILLS), z: z.string().regex(/^[0-9A-Za-z]{1,200}$/), frame: z.string().max(64).nullable(), from: end, to: end, style, turn }).partial(),
   link: z.object({ role: given, expires_at: z.iso.datetime().nullable().optional() }),
   join: z.object({ name: name.optional() }),
   named: z.object({ name }),

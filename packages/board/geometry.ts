@@ -7,6 +7,17 @@ export type Pt = [number, number]
 type Side = 'n' | 'e' | 's' | 'w'
 type Get = (id: string) => Box | undefined
 
+/* ---------- turning: x, y, w and h are the box as it stands upright, and `turn` spins it about its middle ---------- */
+type Turned = Box & Partial<Pick<BoardObject, 'type' | 'style' | 'turn'>>
+export const turnOf = (o: Turned) => (o.turn && o.type !== 'connector' && o.type !== 'frame' ? o.turn : 0)
+export function spin([x, y]: Pt, [cx, cy]: Pt, degrees: number): Pt { if (!degrees) return [x, y]; const r = (degrees * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r), dx = x - cx, dy = y - cy; return [cx + dx * c - dy * s, cy + dx * s + dy * c] }
+/** A point on the board, as if the object stood upright; and the other way round. */
+export const upright = (o: Turned, p: Pt) => spin(p, centre(o), -turnOf(o))
+export const leaning = (o: Turned, p: Pt) => spin(p, centre(o), turnOf(o))
+/** The object's box becomes `b`, measured while it stands upright: gives the box to store, so the edges that did not move stay where they are seen. */
+export function reboxed(o: Turned, b: Box): Box { const [x, y] = leaning(o, centre(b)); return turnOf(o) ? { x: x - b.w / 2, y: y - b.h / 2, w: b.w, h: b.h } : { x: b.x, y: b.y, w: b.w, h: b.h } }
+const hull = (o: Turned): Box => (turnOf(o) ? boundsOf(([[o.x, o.y], [o.x + o.w, o.y], [o.x + o.w, o.y + o.h], [o.x, o.y + o.h]] as Pt[]).map(p => { const [x, y] = leaning(o, p); return { x, y, w: 0, h: 0 } }))! : o)
+
 export const boundsOf = (list: Box[]): Box | null => {
   if (!list.length) return null
   let x = Infinity, y = Infinity, r = -Infinity, b = -Infinity
@@ -16,11 +27,13 @@ export const boundsOf = (list: Box[]): Box | null => {
 export const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 export const inside = (a: Box, b: Box) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h
 export const centre = (o: Box): Pt => [o.x + o.w / 2, o.y + o.h / 2]
-export const anchor = (o: Box & Partial<Pick<BoardObject, 'type' | 'style'>>, s: Side): Pt => (o.style?.shape && o.type === 'rect' ? rim(o, OUT[s]) : s === 'n' ? [o.x + o.w / 2, o.y] : s === 's' ? [o.x + o.w / 2, o.y + o.h] : s === 'w' ? [o.x, o.y + o.h / 2] : [o.x + o.w, o.y + o.h / 2])
+/** Where a line joins. On a turned object, n is the side that faces up now. */
+export const anchor = (o: Turned, s: Side): Pt => (turnOf(o) ? leaning(o, rim(o, spin(OUT[s], [0, 0], -turnOf(o)))) : o.style?.shape && o.type === 'rect' ? rim(o, OUT[s]) : s === 'n' ? [o.x + o.w / 2, o.y] : s === 's' ? [o.x + o.w / 2, o.y + o.h] : s === 'w' ? [o.x, o.y + o.h / 2] : [o.x + o.w, o.y + o.h / 2])
 const OUT: Record<Side, Pt> = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] }
 
 /** The side that faces a point; "auto" keeps choosing it as shapes move. */
-function facing(o: Box, [x, y]: Pt): Side {
+function facing(turned: Box, [x, y]: Pt): Side {
+  const o = hull(turned)
   const [cx, cy] = centre(o), dx = x - cx, dy = y - cy
   // compare the gaps, not the angles, so wide shapes still join side to side
   return Math.abs(dx) - o.w / 2 >= Math.abs(dy) - o.h / 2 ? (dx > 0 ? 'e' : 'w') : dy > 0 ? 's' : 'n'
@@ -77,7 +90,7 @@ export function distanceToLine(pts: Pt[], x: number, y: number) {
 }
 /** The box an object covers on the canvas. For a connector this follows its shapes. */
 export function extent(o: BoardObject, get: Get): Box {
-  if (o.type !== 'connector') return o
+  if (o.type !== 'connector') return hull(o)
   return boundsOf(connectorPoints(o, get).map(([x, y]) => ({ x, y, w: 0, h: 0 })))!
 }
 

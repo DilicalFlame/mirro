@@ -1,7 +1,7 @@
 import { PLAIN, SHAPES, STROKES, inkOn, paletteOf, type BoardObject, type Look, type Shape } from '@mirro/contracts'
 import { byZ } from './doc.ts'
 import { inkPath, inkPoints, lineWidth, rough, shapePath } from './shapes.ts'
-import { boundsOf, connectorPoints, extent, middle, type Box, type Pt } from './geometry.ts'
+import { boundsOf, centre, connectorPoints, extent, middle, turnOf, type Box, type Pt } from './geometry.ts'
 
 /* One description of how a board looks, for exports, thumbnails and (through wrap/fit/roundPath) the canvas itself. */
 export type Measure = (text: string, size: number, bold?: boolean) => number
@@ -74,6 +74,7 @@ export function toSvg(list: BoardObject[], opt: { box?: Box; background?: boolea
     out.push(`<text font-size="${t.size}"${t.bold ? ' font-weight="600"' : ''}${t.align === 'left' ? '' : ' text-anchor="middle"'}${ink === P.ink ? '' : ` fill="${ink}"`}>${t.lines.map((l, i) => `<tspan x="${f(x)}" y="${f(top + i * t.line + t.size * 1.02)}">${esc(l) || ' '}</tspan>`).join('')}</text>`)
   }
   for (const o of [...list].sort((a, b) => Number(b.type === 'frame') - Number(a.type === 'frame') || byZ(a, b))) {
+    const lean = turnOf(o); if (lean) out.push(`<g transform="rotate(${f(lean)} ${centre(o).map(f).join(' ')})">`)
     const r = `x="${f(o.x)}" y="${f(o.y)}" width="${f(o.w)}" height="${f(o.h)}"`, lw = lineWidth(o), dash = o.style?.dash ? ` stroke-dasharray="${3.5 * lw} ${2.5 * lw}"` : '', edge = `stroke="${P[edgeOf(o)]}" stroke-width="${lw}" stroke-linejoin="round" stroke-linecap="round"${dash}`
     if (o.type === 'frame') { out.push(`<rect ${r} rx="6" fill="${colour(o.fill)}" stroke="${P.edge}" stroke-width="1.5"/>`); if (opt.text !== false && o.text) out.push(`<text x="${f(o.x + 2)}" y="${f(o.y - 10)}" font-size="16" font-weight="600" fill="${P.slate}">${esc(o.text.split('\n')[0])}</text>`) }
     else if (o.type === 'sticky') { out.push(`<rect x="${f(o.x + 3)}" y="${f(o.y + 5)}" width="${f(o.w - 6)}" height="${f(o.h)}" rx="2" fill="#171A21" fill-opacity=".08"/><rect ${r} rx="2" fill="${colour(o.fill)}"${o.fill === 'white' ? ` stroke="${P.edge}"` : ''}/>`); say(o) }
@@ -89,6 +90,7 @@ export function toSvg(list: BoardObject[], opt: { box?: Box; background?: boolea
       if (o.style?.arrow !== 'none') out.push(head(pts[n - 2], pts[n - 1])); if (o.style?.arrow === 'both') out.push(head(pts[1], pts[0]))
       if (o.text && opt.text !== false) { const [x, y] = middle(pts), w = measure(o.text, 13) + 12; out.push(`<rect x="${f(x - w / 2)}" y="${f(y - 10)}" width="${f(w)}" height="20" fill="${opt.background === false ? '#fff' : ground}"/><text x="${f(x)}" y="${f(y + 4.5)}" font-size="13" text-anchor="middle" fill="${opt.background === false ? '#565E6C' : P.slate}">${esc(o.text)}</text>`) }
     }
+    if (lean) out.push('</g>')
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${f(box.w * k)}" height="${f(box.h * k)}" viewBox="${f(box.x)} ${f(box.y)} ${f(box.w)} ${f(box.h)}" font-family="${hand ? HAND + ',' : ''}${PLEX},system-ui,sans-serif" fill="${P.ink}">${opt.background === false ? '' : `<rect x="${f(box.x)}" y="${f(box.y)}" width="${f(box.w)}" height="${f(box.h)}" fill="${ground}"/>`}${out.join('')}</svg>`
 }

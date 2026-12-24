@@ -38,6 +38,7 @@ export function valid(o: any): o is BoardObject {
   if (o.type !== 'connector' && (o.w < 8 || o.h < 8)) return false
   if (o.type === 'draw' && !(Array.isArray(o.pts) && o.pts.length >= 4 && o.pts.length <= LIMITS.points && o.pts.length % 2 === 0 && o.pts.every((n: any) => Number.isInteger(n) && n >= 0 && n <= 10_000))) return false
   if (o.type === 'image' && !/^f_[0-9a-f]{32}$/.test(o.src)) return false
+  if (o.turn != null && !(Number.isFinite(o.turn) && Math.abs(o.turn) <= 360)) return false
   for (const e of [o.from, o.to]) if (e != null && typeof e.id !== 'string') return false
   return (o.style == null || typeof o.style === 'object') && (o.frame == null || typeof o.frame === 'string')
 }
@@ -62,7 +63,7 @@ function make(j: ObjectJson) {
 /** Fills in what a caller may leave out. */
 export function complete(o: ObjectJson, by: string, z: string): ObjectJson {
   const type = o.type as ObjectType, [w, h] = SIZE[type], line = type === 'connector'
-  return { type, x: o.x ?? 0, y: o.y ?? 0, w: line ? o.w ?? w : Math.max(8, o.w ?? w), h: line ? o.h ?? h : Math.max(8, o.h ?? h), text: o.text ?? '', fill: o.fill ?? FILL[type], z: o.z ?? z, frame: o.frame, from: o.from, to: o.to, style: o.style, pts: o.pts, src: o.src, created_by: o.created_by ?? by }
+  return { type, x: o.x ?? 0, y: o.y ?? 0, w: line ? o.w ?? w : Math.max(8, o.w ?? w), h: line ? o.h ?? h : Math.max(8, o.h ?? h), text: o.text ?? '', fill: o.fill ?? FILL[type], z: o.z ?? z, frame: o.frame, from: o.from, to: o.to, style: o.style, pts: o.pts, src: o.src, turn: o.turn || undefined, created_by: o.created_by ?? by }
 }
 export function topZ(d: Y.Doc) { let top: string | null = null; for (const m of objectsOf(d).values()) { const z = m.get('z'); if (typeof z === 'string' && (top === null || z > top)) top = z } return top }
 export const nextZ = (z: string | null) => { try { return generateKeyBetween(z, null) } catch { return generateKeyBetween(null, null) } }

@@ -226,6 +226,10 @@ test('shapes, strokes and pictures can be made over REST, and a style that is no
   expect((await call(s.editor_token, 'PATCH', `${O}/${r.body.id}`, { style: { shape: 'star' } })).body.style).toEqual({ shape: 'star' })
 })
 
+test('an object keeps its angle, and an impossible one is refused', async () => {
+  const s = await evalSession(), O = `/api/boards/${s.board_id}/objects`, o = (await call(s.owner_token, 'POST', O, { ...sticky(), turn: 30 })).body, set = (turn: unknown) => call(s.owner_token, 'PATCH', `${O}/${o.id}`, { turn }); expect(o.turn).toBe(30)
+  expect((await set(-45)).body.turn).toBe(-45); for (const bad of [400, 'left', null]) expect((await set(bad)).status).toBe(400)
+})
 test('voting: secret until it ends, counted by the server, and open to commenters', async () => {
   const s = await evalSession(), V = `/api/boards/${s.board_id}/votes`, put = (t: string, id: string, object_id: string, n: number) => call(t, 'PUT', `${V}/${id}`, { object_id, n })
   expect((await call(s.commenter_token, 'POST', V, { each: 3 })).status).toBe(403); const started = await call(s.editor_token, 'POST', V, { each: 3 }), id = started.body.round.id; expect(started.status).toBe(201); expect((await call(s.owner_token, 'POST', V, { each: 1 })).status).toBe(409)
