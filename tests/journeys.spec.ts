@@ -107,6 +107,20 @@ test('Slow connection: a first visit still opens on what is there, not on an emp
   const cam = await p.evaluate(() => JSON.parse(localStorage.getItem(Object.keys(localStorage).find(k => k.startsWith('mirro:cam:'))!)!)); expect(cam.x).toBeGreaterThan(5000); expect(cam.x).toBeLessThan(6080); expect(cam.y).toBeGreaterThan(3000)
 })
 
+test('Focus: a button that was clicked gives the keyboard back to the board, and one reached with Tab keeps it', async ({ browser }) => {
+  const s = await session(); await add(s, { type: 'sticky', x: 0, y: 0, text: 'Here' }); const p = await open(browser, s, 'editor'), held = () => p.evaluate(() => document.activeElement!.closest('.chrome')?.tagName ?? null), cam = async () => { await p.waitForTimeout(600); return p.evaluate(() => JSON.parse(localStorage.getItem(Object.keys(localStorage).find(k => k.startsWith('mirro:cam:'))!)!)) }
+  await p.getByRole('button', { name: 'Zoom in' }).click(); const hundred = p.getByRole('button', { name: /back to 100%/ }); await hundred.click(); await expect(hundred).toHaveText('100%'); await p.getByRole('button', { name: 'Zoom in' }).click(); await hundred.click(); expect(await held()).toBeNull()
+  await p.getByRole('button', { name: 'Zoom in' }).click(); await p.waitForTimeout(400); const was = await cam(); await p.mouse.move(700, 600); await p.keyboard.down(' '); await p.mouse.down(); await p.mouse.move(600, 560, { steps: 4 }); await p.mouse.up(); await p.keyboard.up(' '); const now = await cam()
+  expect(now.z).toBeCloseTo(1.25); expect(now.x - was.x).toBeCloseTo(80, 0); expect(now.y - was.y).toBeCloseTo(32, 0) // moved, and not zoomed again
+  // a menu opened with the mouse, closed either way; a dialog too
+  const more = p.getByRole('button', { name: 'More', exact: true }); await more.click(); await p.keyboard.press('Escape'); expect(await held()).toBeNull(); await more.click(); await p.getByRole('menuitem', { name: 'Keyboard shortcuts' }).click(); await expect(p.getByRole('dialog')).toBeVisible(); await p.keyboard.press('Escape'); await expect(p.getByRole('dialog')).toHaveCount(0); expect(await held()).toBeNull()
+  // reached with the keyboard, Space presses it and it stays in hand
+  await hundred.focus(); await p.keyboard.press(' '); await expect(hundred).toHaveText('100%'); expect(await held()).not.toBeNull()
+  // a text field keeps what is typed, and the bar above an open note does not close it
+  await p.getByRole('button', { name: 'Evaluation board' }).click(); await p.keyboard.type('A b'); await expect(p.getByLabel('Board name')).toHaveValue('A b'); await p.keyboard.press('Escape')
+  const at0 = await at(p, { x: 0, y: 0, w: 160, h: 160 }); await p.mouse.dblclick(at0.x, at0.y); await p.getByRole('button', { name: 'Bold' }).click(); await p.keyboard.type(' too'); await expect(p.locator('.cv textarea')).toHaveValue('Here too')
+})
+
 test('Live cursors: they move with a person, stay when the pointer leaves, and lead to people outside the view', async ({ browser }) => {
   const s = await session(), [a, b] = await Promise.all([open(browser, s, 'owner'), open(browser, s, 'editor')])
   // how solid the cursor's middle is on the other screen; both start with the same view

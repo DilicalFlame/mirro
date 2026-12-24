@@ -68,7 +68,7 @@
   const empty = $derived.by(() => { void b.rev; return s.ready && !!b.stage && !b.stage.objs.size })
   const back = $derived(d?.workspace.role ? `/w/${d.workspace.slug}` : '/shared')
   const toggle = (p: string) => router.set({ panel: panel === p ? null : p, thread: null })
-  async function save() { const t = title!.trim(); title = null; if (t && t !== d!.title) try { await s.rename(t.slice(0, 80)) } catch (e) { toasts.fail(e) } }
+  async function save() { if (title === null) return; /* Escape, then the field goes */ const t = title.trim(); title = null; if (t && t !== d!.title) try { await s.rename(t.slice(0, 80)) } catch (e) { toasts.fail(e) } }
   async function ask() { asked = true; try { await api('POST', `/boards/${id}/access-requests`, { role: 'editor' }); toasts.show('The owners were asked') } catch (e) { toasts.fail(e) } }
   // let in after asking: the board opens without a click
   $effect(() => { const f = (e: any) => { if (e.t === 'access' && e.board === id && asked && s.phase === 'denied') location.reload() }; who.heard.add(f); return () => who.heard.delete(f) })
@@ -79,13 +79,16 @@
   }
   async function keepCopy() { const l = s.stranded!; try { const c = await api('POST', `/workspaces/${d!.workspace.id}/boards`, { title: `${d!.title}, my changes`.slice(0, 80), objects: l, workspace_access: null }); await s.restart(); router.go('/b/' + c.id) } catch (e) { toasts.fail(e) } }
   async function drop() { await s.restart(); location.reload() }
+  /** Keys belong to the board: a button clicked with the mouse does not hold on to them. Reached with Tab, it does. */
+  const release = (e: MouseEvent) => { const t = e.target as Element; if (e.detail && !typing() && t.closest('button,a') && !t.closest('.menu,dialog')) (document.activeElement as HTMLElement | null)?.blur() }
   const drag = (e: PointerEvent) => { const h = innerHeight, t = e.currentTarget as HTMLElement; t.setPointerCapture(e.pointerId); const m = (v: PointerEvent) => (sheet = Math.min(94, Math.max(20, 100 - (v.clientY / h) * 100))), up = () => { t.removeEventListener('pointermove', m); if (sheet < 32) router.set({ panel: null, thread: null }); sheet = sheet > 74 ? 92 : 56 }; t.addEventListener('pointermove', m); t.addEventListener('pointerup', up, { once: true }) }
 </script>
 <svelte:window bind:innerWidth={wide} onkeydown={key} />
 <svelte:document onfullscreenchange={() => { if (!document.fullscreenElement && b.slide !== null) b.present(null) }} />
 {#if s.phase === 'denied'}<Page icon="lock" title="You cannot open this board" text="It may be private, or the link may be wrong.">{#if asked}<p role="status"><b class="b">The owners were asked.</b> This page opens by itself when they let you in.</p>{/if}<p class="small dim">Signed in as {me.email ?? me.name}</p><div class="row"><a class="btn" href={who.me?.workspaces[0] ? `/w/${who.me.workspaces[0].slug}` : '/'}>Back to boards</a>{#if !asked}<button class="btn primary" onclick={ask}>Ask for access</button>{/if}<button class="btn" onclick={async () => { await who.logout(); router.go('/login?next=/b/' + id) }}>Switch account</button></div></Page>
 {:else}
-<div class="bd" class:side={panel && !phone && b.slide === null} class:show={b.slide !== null}>
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+<div class="bd" class:side={panel && !phone && b.slide === null} class:show={b.slide !== null} onclickcapture={release}>
   <header class="chrome">
     <div class="row l"><a class="ib" href={back} aria-label="Back to boards"><Icon name="back" /></a><img src="/logo.svg" alt="" width="22" height="22" class="big" />
       {#if title !== null}<!-- svelte-ignore a11y_autofocus --><input class="ti" autofocus aria-label="Board name" bind:value={title} maxlength="80" onblur={save} onkeydown={e => { if (e.key === 'Enter') void save(); else if (e.key === 'Escape') { title = null } }} onfocus={e => e.currentTarget.select()} />{:else if edit}<button class="t cut" title="Rename" onclick={() => (title = d?.title ?? '')}>{d?.title ?? ''}</button>{:else}<b class="t cut">{d?.title ?? ''}</b>{/if}</div>
