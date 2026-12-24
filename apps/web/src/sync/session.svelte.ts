@@ -3,7 +3,7 @@ import { IndexeddbPersistence } from 'y-indexeddb'
 import { Awareness } from 'y-protocols/awareness'
 import * as Y from 'yjs'
 import { apply, combine, flipRun, isEmpty, listObjects, lookOf, objectsOf, revert, runsOf, toJson, type Changeset, type ObjectJson, type Ops, type Run } from '@mirro/board'
-import { LIMITS, PLAIN, USER_COLOURS, can, newId, type BoardEvent, type BoardObject, type Job, type Look, type Role, type Thread } from '@mirro/contracts'
+import { LIMITS, PLAIN, USER_COLOURS, can, newId, type BoardEvent, type BoardObject, type Job, type Look, type Role, type Round, type Thread } from '@mirro/contracts'
 import { ApiError, api, early } from '../lib/api.ts'
 import { first, forget, keep, localKey, plural, toasts, who } from '../lib/app.svelte.ts'
 
@@ -34,6 +34,9 @@ export class Session {
   runs = $state.raw<Run[]>([])
   look = $state.raw<Look>(PLAIN)
   timer = $state.raw<Timer | null>(null)
+  round = $state.raw<Round | null>(null)
+  /** This person's own votes, by object. */
+  mine = $state.raw<Record<string, number>>({})
   names = $state.raw(new Map<string, { name: string; colour: string }>())
   undoable = $state(0)
   redoable = $state(0)
@@ -90,8 +93,9 @@ export class Session {
   #set(d: Details) { this.details = d; this.role = d.role; localStorage.setItem('mirro:board:' + this.#key, JSON.stringify({ ...d, layout: [] })) }
   /** Everything that is in Postgres and not in the document. */
   async refresh() {
-    const get = (p: string) => api('GET', `/boards/${this.id}/${p}`).catch(() => null), [t, m, j] = await Promise.all([get('threads'), get('members'), can(this.role, 'ai.run') ? get('ai/jobs') : null])
+    const get = (p: string) => api('GET', `/boards/${this.id}/${p}`).catch(() => null), [v, t, m, j] = await Promise.all([get('votes'), get('threads'), get('members'), can(this.role, 'ai.run') ? get('ai/jobs') : null])
     if (this.#closed) return
+    if (v) { this.round = v.round; this.mine = v.mine }
     if (t) this.threads = t.items; if (j) this.jobs = j.items
     if (m) this.names = new Map([...this.names, ...m.items.map((x: any) => [x.user.id, x.user] as const)])
   }
@@ -255,13 +259,27 @@ export class Session {
 
   /* ---------- events from the server ---------- */
   #event(e: BoardEvent | { t: 'log'; ok: boolean }) {
-    if (e.t === 'job') { const had = this.jobs.find(j => j.id === e.job.id); this.jobs = had ? this.jobs.map(j => (j.id === e.job.id ? e.job : j)) : [e.job, ...this.jobs] }
+    if (e.t === 'vote') { const had = this.round; if (had && e.round && had.id === e.round.id && !had.open && e.round.open) return; if (had?.id !== e.round?.id) this.mine = {}; this.round = e.round; if (e.round?.id !== had?.id && e.round?.open) this.say = 'A vote has started'; else if (e.round && !e.round.open && had?.open) this.say = 'The vote has ended' } // a late message never opens a round again
+    else if (e.t === 'job') { const had = this.jobs.find(j => j.id === e.job.id); this.jobs = had ? this.jobs.map(j => (j.id === e.job.id ? e.job : j)) : [e.job, ...this.jobs] }
     else if (e.t === 'thread') this.threads = [e.thread, ...this.threads.filter(t => t.id !== e.thread.id)].sort((a, b) => ((a as any).created_at < (b as any).created_at ? 1 : -1))
     else if (e.t === 'thread.deleted') this.threads = this.threads.filter(t => t.id !== e.id)
     else if (e.t === 'comment.deleted') this.threads = this.threads.map(t => ({ ...t, comments: t.comments.filter(c => c.id !== e.id) }))
     else if (e.t === 'board' && this.details) { if (e.title) this.#set({ ...this.details, title: e.title }) }
     else if (e.t === 'log') { this.#logOk = e.ok; this.#unsaved() }
     else if (e.t === 'refused') toasts.show(e.reason === 'board_full' ? 'This board is full' : 'Something on the board could not be kept', { detail: e.reason === 'board_full' ? `A board holds up to ${LIMITS.objects.toLocaleString('en-GB')} objects.` : 'An object was not valid and has been taken off again.', tone: 'bad' })
+  }
+
+  /* ---------- voting: kept by the server, so that nobody sees the result early or votes too often ---------- */
+  #casting: Promise<unknown> = Promise.resolve()
+  get left() { const O = objectsOf(this.doc); return Math.max(0, (this.round?.each ?? 0) - Object.entries(this.mine).reduce((n, [id, v]) => n + (O.has(id) ? v : 0), 0)) }
+  async startVote(each: number) { try { const r = await api('POST', `/boards/${this.id}/votes`, { each }); this.round = r.round; this.mine = {} } catch (e) { toasts.fail(e) } }
+  async endVote() { try { this.round = (await api('POST', `/boards/${this.id}/votes/${this.round!.id}/end`)).round } catch (e) { toasts.fail(e) } }
+  async clearVote() { try { await api('DELETE', `/boards/${this.id}/votes/${this.round!.id}`); this.round = null; this.mine = {} } catch (e) { toasts.fail(e) } }
+  /** Shown at once and sent one after the other. Votes on things that were deleted come back first. */
+  cast(object: string, n: number) {
+    const round = this.round!.id, O = objectsOf(this.doc), gone = Object.keys(this.mine).filter(i => !O.has(i)), put = (object_id: string, n: number) => api('PUT', `/boards/${this.id}/votes/${round}`, { object_id, n })
+    this.mine = Object.fromEntries(Object.entries({ ...this.mine, [object]: n }).filter(([i, v]) => v && !gone.includes(i)))
+    this.#casting = this.#casting.then(async () => { for (const g of gone) await put(g, 0); await put(object, n) }).catch(async e => { toasts.fail(e); const r = await api('GET', `/boards/${this.id}/votes`).catch(() => null); if (r) { this.round = r.round; this.mine = r.mine } })
   }
   async rename(title: string) { this.#set({ ...this.details!, title }); await api('PATCH', '/boards/' + this.id, { title }) }
   patchDetails(d: Partial<Details>) { this.#set({ ...this.details!, ...d }) }

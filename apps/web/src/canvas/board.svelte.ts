@@ -16,6 +16,8 @@ type Drag = { move(e: PointerEvent, p: Pt): void; up(e: PointerEvent, p: Pt): vo
 type Guide = { x?: number; y?: number; a: number; b: number }
 const SNAP = 6, SIDES = ['n', 'e', 's', 'w'] as const, HANDLES: Pt[] = [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]]
 const shape = (o?: BoardObject | null) => !!o && o.type !== 'connector' && o.type !== 'frame'
+/** What a vote can be given to. */
+export const VOTABLE: ObjectType[] = ['sticky', 'rect', 'ellipse', 'text', 'image']
 /** What a line can be joined to. */
 const joins = (o?: BoardObject | null) => shape(o) && o!.type !== 'draw'
 const saved = <T>(k: string, or: T): T => { try { return JSON.parse(localStorage.getItem('mirro:' + k)!) ?? or } catch { return or } }
@@ -83,7 +85,8 @@ export class Board {
     on(el, 'dragover', e => { if ([...e.dataTransfer?.types ?? []].includes('Files')) e.preventDefault() }); on(el, 'drop', e => { const l = [...e.dataTransfer?.files ?? []]; if (l.length) { e.preventDefault(); void this.pictures(l, this.#pt(e)) } })
     on(window, 'keydown', this.#key); on(window, 'keyup', e => { if (e.key === ' ') { this.#space = false; this.#look() } }); on(window, 'blur', () => { this.#space = false })
     on(window, 'copy', e => this.#copy(e)); on(window, 'cut', e => { if (this.#copy(e)) this.remove() }); on(window, 'paste', this.#paste)
-    this.#offs.push($effect.root(() => { $effect(() => { this.#peers(this.s.people) }); $effect(() => { void [this.s.jobs, this.s.waiting, this.s.phase, this.sel, this.editing, this.place]; st.wake() }); $effect(() => { this.s.share('selection', this.sel.slice(0, 50)) }); $effect(() => { this.s.share('editing', this.editing) }); $effect(() => { st.setLook(this.s.look, isDark(this.s.look, tone.mine)); this.#look() }); $effect(() => { this.s.share('tool', this.mode === 'stamp' ? this.kit.stamp : this.mode); this.#look() }); $effect(() => { localStorage.setItem('mirro:kit', JSON.stringify(this.kit)) }) }))
+    this.#offs.push($effect.root(() => { $effect(() => { this.#peers(this.s.people) }); $effect(() => { if (this.s.round?.open) this.s.share('cursor', null) }); // a cursor would tell what somebody votes for
+      $effect(() => { void [this.s.jobs, this.s.waiting, this.s.phase, this.sel, this.editing, this.place]; st.wake() }); $effect(() => { this.s.share('selection', this.sel.slice(0, 50)) }); $effect(() => { this.s.share('editing', this.editing) }); $effect(() => { st.setLook(this.s.look, isDark(this.s.look, tone.mine)); this.#look() }); $effect(() => { this.s.share('tool', this.mode === 'stamp' ? this.kit.stamp : this.mode); this.#look() }); $effect(() => { localStorage.setItem('mirro:kit', JSON.stringify(this.kit)) }) }))
     if (this.s.ready) this.#open()
     return () => { this.stopEdit(); this.#offs.forEach(f => f()); clearTimeout(this.#cam) }
   }
@@ -192,9 +195,6 @@ export class Board {
     } catch (e) { toasts.fail(e) }
     toasts.drop(id); this.s.commit(); if (made.length) { this.pick('select'); this.sel = made }
   }
-  upload = async (data: Blob): Promise<string> => { if (data.size > LIMITS.file) throw new Error('A picture can be up to 5 MB.'); return (await api('POST', `/boards/${this.s.id}/files`, data)).id }
-
-  /** Closes most of the gap in each frame, at the same speed on every screen: smooth between messages, and never far behind. */
   /** Puts what an Excalidraw file or clipboard holds on this board. False when it is something else. */
   async excalidraw(raw: string, at: Pt = this.middle()) {
     const d = fromExcalidraw(raw); if (!d) return false
@@ -208,6 +208,9 @@ export class Board {
   }
   /** The server takes no SVG, because one can carry scripts: it goes up as a plain picture. */
   async #raster(f: Blob) { if (/png|jpeg|webp|gif/.test(f.type) && f.size < LIMITS.file) return this.upload(f); const i = new Image(), url = URL.createObjectURL(f); i.src = url; await i.decode(); const k = Math.min(1, 2000 / Math.max(i.naturalWidth, i.naturalHeight)), c = document.createElement('canvas'); c.width = Math.max(1, i.naturalWidth * k); c.height = Math.max(1, i.naturalHeight * k); c.getContext('2d')!.drawImage(i, 0, 0, c.width, c.height); URL.revokeObjectURL(url); return this.upload((await new Promise<Blob | null>(r => c.toBlob(r, 'image/webp', 0.86)))!) }
+  upload = async (data: Blob): Promise<string> => { if (data.size > LIMITS.file) throw new Error('A picture can be up to 5 MB.'); return (await api('POST', `/boards/${this.s.id}/files`, data)).id }
+
+  /** Closes most of the gap in each frame, at the same speed on every screen: smooth between messages, and never far behind. */
   #chase(c: { x: number; y: number; sx: number; sy: number; f: number }, now: number) {
     const k = calm() ? 1 : 1 - Math.exp(-Math.min(34, now - c.f) / 35); c.f = now; c.sx += (c.x - c.sx) * k; c.sy += (c.y - c.sy) * k
     if (Math.hypot(c.x - c.sx, c.y - c.sy) * this.stage.cam.z > 0.4) return true
@@ -221,7 +224,7 @@ export class Board {
   #shareCursor(p: Pt | null, down = this.#beaming) {
     if (!p && !this.#mine) return
     this.#mine = p ? { x: Math.round(p[0]), y: Math.round(p[1]), ...(down ? { down } : {}) } : { x: this.#mine!.x, y: this.#mine!.y, off: true }
-    const send = () => { this.#cursorLate = undefined; this.#last.cursor = performance.now(); this.s.share('cursor', this.#mine) }, wait = 50 - (performance.now() - this.#last.cursor)
+    const send = () => { this.#cursorLate = undefined; this.#last.cursor = performance.now(); this.s.share('cursor', this.s.round?.open ? null : this.#mine) }, wait = 50 - (performance.now() - this.#last.cursor)
     if (wait <= 0) { clearTimeout(this.#cursorLate); send() } else this.#cursorLate ??= setTimeout(send, wait)
   }
   #beaming = false; #mine: Peer['cursor'] = null; #cursorLate: any
@@ -550,10 +553,10 @@ export class Board {
     const raw = e.clipboardData!.getData('application/x-mirro'), from = e.clipboardData!.getData('application/x-mirro-board'), text = e.clipboardData!.getData('text/plain'); if (!raw && !text.trim()) return
     e.preventDefault()
     if (raw) { this.#paste1(raw, from); return }
+    if (text.startsWith('{') && /"excalidraw/.test(text.slice(0, 300))) { void this.excalidraw(text, this.#at ?? this.middle()); return }
     const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean), at = this.#at ?? this.middle(); lines.length > 10 ? (this.many = { lines: lines.slice(0, 1000), at }) : this.notes(lines, at)
   }
   #paste1(raw: string, from = '') {
-    if (text.startsWith('{') && /"excalidraw/.test(text.slice(0, 300))) { void this.excalidraw(text, this.#at ?? this.middle()); return }
     try { const l = (JSON.parse(raw) as BoardObject[]).filter(valid), b = this.box(l) ?? boundsOf(l); if (from && from !== this.s.id) for (const src of new Set(l.map(o => o.src).filter(Boolean))) void blob(`/boards/${from}/files/${src}`).then(this.upload).then(() => { this.#pics.drop(src!); this.stage.redraw() }, () => {}); if (l.length && b) { const at = this.#at, k = 24 * ++this.#clip, here = overlaps(b, this.stage.view()); this.#place(l, here ? k : (at ?? this.middle())[0] - b.x - b.w / 2, here ? k : (at ?? this.middle())[1] - b.y - b.h / 2) } } catch { /* not ours */ }
   }
 
