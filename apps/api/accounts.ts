@@ -2,8 +2,8 @@ import { Hono } from 'hono'
 import { deleteCookie, setCookie } from 'hono/cookie'
 import { hash as argon, verify } from '@node-rs/argon2'
 import { randomBytes } from 'node:crypto'
-import { USER_COLOURS, http, newId } from '@mirro/contracts'
-import { Oops, SITE, accessChanged, address, body, hash, limit, linkOn, missing, newSession, notify, signedIn, sql, toUser, unread, who, workspace, type C, type Env, type User } from './core.ts'
+import { USER_COLOURS, can, http, newId } from '@mirro/contracts'
+import { Oops, SITE, accessChanged, address, boardFor, body, hash, letInto, limit, linkOn, missing, newSession, notify, signedIn, sql, toUser, unread, who, workspace, type C, type Env, type User } from './core.ts'
 
 const COMMON = new Set('1234567890 0123456789 12345678910 123456789a password12 password123 password1234 passwordpassword qwertyuiop qwerty1234 qwerty12345 qwertyuiop123 1q2w3e4r5t 1qaz2wsx3edc iloveyou12 iloveyou123 letmein123 welcome123 welcome1234 administrator admin12345 abcdefghij abcd123456 1111111111 0000000000 football123 sunshine123 princess123 monkey12345 changeme123 mirromirro'.split(' '))
 const DAYS30 = 30 * 24
@@ -34,7 +34,8 @@ export const accounts = new Hono<Env>()
   .get('/me', signedIn, async c => {
     const u = c.get('user')
     const workspaces = await sql`select w.id, w.slug, w.name, m.role from workspace_member m join workspace w on w.id = m.workspace_id where m.user_id = ${u.id} order by w.created_at`
-    return c.json({ user: say(u), workspaces, unread: await unread(u.id) })
+    const [{ shared }] = await sql`select exists (select 1 from board b where b.trashed_at is null and b.id in (${letInto(u.id)}) and not exists (select 1 from workspace_member m where m.workspace_id = b.workspace_id and m.user_id = ${u.id})) as shared` // boards outside their workspaces
+    return c.json({ user: say(u), workspaces, shared, unread: await unread(u.id) })
   })
   .patch('/me', signedIn, async c => {
     const b = await body(c, http.me), u = c.get('user')
@@ -48,7 +49,7 @@ const slugify = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[\u030
 const wsOut = (w: any) => ({ id: w.id, slug: w.slug, name: w.name, default_access: w.default_access, links_allowed: w.links_allowed, role: w.role, created_at: w.created_at })
 async function freeSlug(s: string) { const taken = new Set((await sql`select slug from workspace where slug = ${s} or slug like ${s + '-%'}`).map(r => r.slug)); if (!taken.has(s) && s !== 'new') return s; for (let i = 2; ; i++) if (!taken.has(`${s}-${i}`)) return `${s}-${i}` }
 async function lastOwner(ws: string, user: string) { const [r] = await sql`select count(*) filter (where role = 'owner' and user_id <> ${user})::int as others, bool_or(user_id = ${user} and role = 'owner') as me from workspace_member where workspace_id = ${ws}`; if (r.me && !r.others) throw new Oops(409, 'last_owner', 'A workspace needs an owner. Make someone else an owner first.') }
-const inviteOut = (i: any) => ({ id: i.id, email: i.email, role: i.role, expires_at: i.expires_at })
+export const inviteOut = (i: any) => ({ id: i.id, email: i.email, role: i.role, expires_at: i.expires_at })
 
 export const workspaces = new Hono<Env>()
   .use('/workspaces/*', signedIn).use('/workspaces', signedIn)
@@ -84,7 +85,7 @@ export const workspaces = new Hono<Env>()
   .get('/workspaces/:id/members', async c => {
     const w = await workspace(c, c.req.param('id'))
     const items = (await sql`select u.id, u.name, u.email, u.colour, m.role, u.last_active_at from workspace_member m join app_user u on u.id = m.user_id where m.workspace_id = ${w.id} order by m.role desc, u.name`).map(({ role, last_active_at, ...user }) => ({ user, role, last_active_at }))
-    const invites = w.role === 'owner' ? (await sql`select * from workspace_invite where workspace_id = ${w.id} and accepted_at is null and expires_at > now() order by expires_at desc`).map(inviteOut) : []
+    const invites = w.role === 'owner' ? (await sql`select * from workspace_invite where workspace_id = ${w.id} and board_id is null and accepted_at is null and expires_at > now() order by expires_at desc`).map(inviteOut) : []
     return c.json({ items, invites, next: null })
   })
   .patch('/workspaces/:id/members/:user', async c => {
@@ -106,7 +107,7 @@ export const workspaces = new Hono<Env>()
     for (const email of b.emails?.length ? new Set(b.emails) : [null]) {
       if (email && here.has(email)) continue
       const token = randomBytes(24).toString('base64url'), id = newId('i')
-      if (email) await sql`delete from workspace_invite where workspace_id = ${w.id} and email = ${email} and accepted_at is null`
+      if (email) await sql`delete from workspace_invite where workspace_id = ${w.id} and board_id is null and email = ${email} and accepted_at is null`
       const [i] = await sql`insert into workspace_invite (id, workspace_id, token_hash, email, role, invited_by, expires_at) values (${id}, ${w.id}, ${hash(token)}, ${email}, ${b.role}, ${u.id}, now() + interval '14 days') returning *`
       items.push({ ...inviteOut(i), url: `${SITE}/invite/${token}` })
       if (email) { const [p] = await sql`select id from app_user where email = ${email}`; if (p) await notify([p.id], { kind: 'invite', actor: u.id, body: w.name, link: '/invite/' + id }) }
@@ -116,14 +117,23 @@ export const workspaces = new Hono<Env>()
 
 /** The token opens an invite; so does its id, for the person it was addressed to. */
 async function invite(t: string, email?: string | null) {
-  const [i] = await sql<any[]>`select i.*, w.name as ws_name, w.slug, u.name as inviter, u.email as inviter_email from workspace_invite i join workspace w on w.id = i.workspace_id join app_user u on u.id = i.invited_by where i.token_hash = ${hash(t)} or (i.id = ${t} and i.email = ${email ?? null})`
-  if (!i || i.expires_at < new Date() || (i.accepted_at && i.email)) throw new Oops(410, 'link_off', 'This invitation has ended.', { by: i?.inviter })
+  const [i] = await sql<any[]>`select i.*, w.name as ws_name, w.slug, b.title, b.trashed_at, u.name as inviter, u.email as inviter_email from workspace_invite i join workspace w on w.id = i.workspace_id left join board b on b.id = i.board_id join app_user u on u.id = i.invited_by where i.token_hash = ${hash(t)} or (i.id = ${t} and i.email = ${email ?? null})`
+  if (!i || i.trashed_at || i.expires_at < new Date() || (i.accepted_at && i.email)) throw new Oops(410, 'link_off', 'This invitation has ended.', { by: i?.inviter })
   return i
 }
 export const invites = new Hono<Env>()
-  .get('/invites/:token', async c => { const w = await who(c), i = await invite(c.req.param('token'), w?.user.email); return c.json({ workspace: i.ws_name, slug: i.slug, invited_by: i.inviter, invited_by_email: i.inviter_email, role: i.role, email: i.email }) })
+  .get('/invites/:token', async c => { const w = await who(c), i = await invite(c.req.param('token'), w?.user.email); return c.json({ workspace: i.ws_name, slug: i.slug, board: i.board_id ? { id: i.board_id, title: i.title } : null, invited_by: i.inviter, invited_by_email: i.inviter_email, role: i.role, email: i.email }) })
   .post('/invites/:token/accept', signedIn, async c => {
-    const u = c.get('user'); if (u.guest) throw new Oops(403, 'role_too_low', 'Create an account to join a workspace.')
+    const u = c.get('user'); if (u.guest) throw new Oops(403, 'role_too_low', 'Create an account to accept an invitation.')
+    const [one] = await sql`select id, board_id, accepted_at from workspace_invite where token_hash = ${hash(c.req.param('token'))} and board_id is not null`
+    if (one) { // one board, not its workspace
+      const has = await boardFor(u.id, one.board_id); if (one.accepted_at && has) return c.json({ board_id: one.board_id, role: has.role })
+      const i = await invite(c.req.param('token')); await sql.begin(async t => {
+        const [used] = await t`update workspace_invite set accepted_at = now() where id = ${i.id} and accepted_at is null returning 1`; if (!used) throw new Oops(410, 'link_off', 'This invitation has ended.', { by: i.inviter }) // two people with one link: the first has it
+        await t`insert into board_member values (${i.board_id}, ${u.id}, ${i.role}) on conflict (board_id, user_id) do update set role = greatest(board_member.role, excluded.role)`
+      })
+      await accessChanged([u.id], i.board_id); return c.json({ board_id: i.board_id, role: (await boardFor(u.id, i.board_id))!.role })
+    }
     const [had] = await sql`select w.*, m.role from workspace_invite i join workspace w on w.id = i.workspace_id join workspace_member m on m.workspace_id = w.id and m.user_id = ${u.id} where i.token_hash = ${hash(c.req.param('token'))} or (i.id = ${c.req.param('token')} and i.email = ${u.email})`
     if (had?.role === 'owner') return c.json(wsOut(had))
     let i; try { i = await invite(c.req.param('token'), u.email) } catch (e) { if (had) return c.json(wsOut(had)); throw e } // twice is harmless
@@ -134,7 +144,7 @@ export const invites = new Hono<Env>()
     return c.json(wsOut(w))
   })
   .delete('/invites/:id', signedIn, async c => {
-    const [i] = await sql`select i.id from workspace_invite i join workspace_member m on m.workspace_id = i.workspace_id and m.user_id = ${c.get('user').id} and m.role = 'owner' where i.id = ${c.req.param('id')}`
-    if (!i) throw missing()
+    const u = c.get('user').id, [i] = await sql`select i.id, i.board_id, m.role from workspace_invite i left join workspace_member m on m.workspace_id = i.workspace_id and m.user_id = ${u} where i.id = ${c.req.param('id')}`
+    if (!i || (i.role !== 'owner' && !(i.board_id && can((await boardFor(u, i.board_id))?.role, 'board.share')))) throw missing()
     await sql`delete from workspace_invite where id = ${i.id}`; return c.body(null, 204)
   })

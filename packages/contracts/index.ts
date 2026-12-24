@@ -76,6 +76,7 @@ export const http = {
   confirm: z.object({ confirm: z.string() }),
   role: z.object({ role }),
   invites: z.object({ emails: z.array(email).max(50).optional(), role: given }),
+  boardInvites: z.object({ emails: z.array(email).min(1).max(50), role: given }),
   board: z.object({ id: z.string().regex(/^b_[0-9A-Za-z]{16}$/).optional(), title: name.optional(), template: z.enum(['blank', 'retro', 'journey', 'system', 'brainstorm', 'decision']).optional(), workspace_access: given.nullable().optional(), objects: z.array(z.any()).max(LIMITS.objects).optional() }),
   boardPatch: z.object({ title: name.optional(), workspace_access: given.nullable().optional(), trashed: z.boolean().optional() }),
   title: z.object({ title: name.optional() }),

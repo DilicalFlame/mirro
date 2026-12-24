@@ -40,7 +40,7 @@ test('the permission table holds on every route', async () => {
     ['GET', B, undefined, 'viewer'], ['GET', B + '/objects', undefined, 'viewer'], ['GET', B + '/threads', undefined, 'viewer'], ['GET', B + '/members', undefined, 'viewer'], ['POST', B + '/ticket', undefined, 'viewer'], ['PUT', B + '/star', { starred: true }, 'viewer'],
     ['GET', B + '/people?q=', undefined, 'commenter'], ['POST', B + '/threads', { x: 1, y: 1, body: 'x' }, 'commenter'], ['POST', `/api/threads/${thread}/comments`, { body: 'x' }, 'commenter'], ['PATCH', `/api/threads/${thread}`, { resolved: false }, 'commenter'],
     ['POST', B + '/objects', sticky(), 'editor'], ['PATCH', `${B}/objects/${o}`, { x: 3 }, 'editor'], ['DELETE', `${B}/objects/none`, undefined, 'editor'], ['PATCH', B, { title: 'T' }, 'editor'], ['GET', B + '/versions', undefined, 'editor'], ['POST', B + '/versions', { name: 'n' }, 'editor'], ['GET', `${B}/versions/${v}`, undefined, 'editor'], ['PATCH', `${B}/versions/${v}`, { name: 'm' }, 'editor'], ['GET', B + '/ai/jobs', undefined, 'editor'],
-    ['PATCH', B, { workspace_access: 'editor' }, 'owner'], ['GET', B + '/links', undefined, 'owner'], ['POST', B + '/links', { role: 'viewer' }, 'owner'], ['PUT', `${B}/members/${person}`, { role: 'viewer' }, 'owner'], ['DELETE', `${B}/members/${person}`, undefined, 'owner'],
+    ['PATCH', B, { workspace_access: 'editor' }, 'owner'], ['GET', B + '/links', undefined, 'owner'], ['POST', B + '/links', { role: 'viewer' }, 'owner'], ['PUT', `${B}/members/${person}`, { role: 'viewer' }, 'owner'], ['DELETE', `${B}/members/${person}`, undefined, 'owner'], ['POST', B + '/invites', { emails: ['someone@test.invalid'], role: 'viewer' }, 'owner'], ['DELETE', `${B}/access-requests/${person}`, undefined, 'owner'],
   ]
   for (const [m, p, body, min] of rows) for (const r of roles) { const got = await call(T[r], m, p, body), may = roles.indexOf(r) >= roles.indexOf(min); expect(may ? got.status < 300 : got.status === 403 && got.body.error.code === 'role_too_low', `${r} ${m} ${p} gave ${got.status} ${JSON.stringify(got.body)?.slice(0, 200)}`).toBe(true) }
   for (const [m, p, body] of rows) expect((await call(null, m, p, body)).status, `${m} ${p}`).toBe(401)
@@ -112,6 +112,36 @@ test('accounts, workspaces, invitations and the last owner', async () => {
   await until(async () => { const l = (await call(ana.token, 'GET', `/api/workspaces/${w.id}/boards?q=copy`)).body.items; if (!l[0]?.thumb_url) return false; const svg = await call(ana.token, 'GET', l[0].thumb_url); return typeof svg.body === 'string' && svg.body.startsWith('<svg') }, 26_000, 'a thumbnail')
   expect((await call(ana.token, 'DELETE', '/api/workspaces/' + w.id, { confirm: 'wrong' })).status).toBe(400); expect((await call(ana.token, 'DELETE', '/api/workspaces/' + w.id, { confirm: w.slug })).status).toBe(204)
 }, 40_000)
+
+test('one board is shared by email, with people who never join the workspace', async () => {
+  const [ana, ben, cy] = await Promise.all(['Ana', 'Ben', 'Cy'].map(account)), w = (await call(ana.token, 'POST', '/api/workspaces', { name: 'Board sharing' })).body, dan = `dan.${ana.id}@test.invalid`.toLowerCase()
+  const [b, other] = (await Promise.all(['Shared', 'Not shared'].map(title => call(ana.token, 'POST', `/api/workspaces/${w.id}/boards`, { title })))).map(r => r.body), B = '/api/boards/' + b.id
+  // someone with an account is in at once; someone without one gets a link
+  const r = await call(ana.token, 'POST', B + '/invites', { emails: [ben.email.toUpperCase(), dan], role: 'editor' }); expect(r.status).toBe(201)
+  expect(r.body.added).toMatchObject([{ user: { id: ben.id }, role: 'editor' }]); expect(r.body.items).toMatchObject([{ email: dan, role: 'editor' }])
+  expect((await call(ben.token, 'POST', B + '/objects', sticky())).status).toBe(201); expect((await call(ben.token, 'GET', B)).body).toMatchObject({ role: 'editor', workspace: { role: null } })
+  expect((await call(ben.token, 'GET', '/api/notifications')).body.items[0]).toMatchObject({ kind: 'added', body: 'You can edit' })
+  expect(await me(ben.token)).toMatchObject({ workspaces: [], shared: true }); expect((await call(ben.token, 'GET', '/api/shared')).body.items).toMatchObject([{ id: b.id, role: 'editor', workspace: 'Board sharing' }])
+  for (const p of [`/api/workspaces/${w.id}/members`, `/api/workspaces/${w.id}/boards`, '/api/boards/' + other.id]) expect((await call(ben.token, 'GET', p)).status, p).toBe(404) // nothing else came with it
+  for (const [m, p, x] of [['POST', B + '/invites', { emails: [cy.email], role: 'viewer' }], ['DELETE', `${B}/members/${ana.id}`], ['DELETE', `${B}/access-requests/${cy.id}`]] as const) expect((await call(ben.token, m, p, x)).status, p).toBe(403)
+  expect((await call(ben.token, 'DELETE', '/api/invites/' + r.body.items[0].id)).status).toBe(404); expect((await call(ana.token, 'POST', B + '/invites', { emails: [cy.email], role: 'owner' })).status).toBe(400)
+  // the link opens one board for one person
+  const t = r.body.items[0].url.split('/invite/')[1]; expect((await call(null, 'GET', '/api/invites/' + t)).body).toMatchObject({ board: { id: b.id, title: 'Shared' }, role: 'editor', email: dan })
+  expect((await call(ana.token, 'GET', `/api/workspaces/${w.id}/members`)).body.invites).toEqual([]); expect((await call(ana.token, 'GET', B + '/members')).body.invites).toMatchObject([{ email: dan }])
+  const d = await account('Dan'); for (let i = 0; i < 2; i++) expect((await call(d.token, 'POST', `/api/invites/${t}/accept`)).body).toEqual({ board_id: b.id, role: 'editor' })
+  expect((await call(cy.token, 'POST', `/api/invites/${t}/accept`)).status).toBe(410); expect((await me(d.token)).workspaces).toEqual([])
+  const again = (await call(ana.token, 'POST', B + '/invites', { emails: [dan], role: 'viewer' })).body.items[0]; expect((await call(ana.token, 'DELETE', '/api/invites/' + again.id)).status).toBe(204); expect((await call(d.token, 'POST', `/api/invites/${again.url.split('/invite/')[1]}/accept`)).status).toBe(410)
+  // asking from outside: the answer never tells whether a board exists
+  const [real, none] = await Promise.all([b.id, 'b_0000000000000000'].map(i => call(cy.token, 'POST', `/api/boards/${i}/access-requests`, { role: 'commenter' }))); expect([real.status, real.body]).toEqual([none.status, none.body])
+  expect((await call(ana.token, 'GET', B + '/members')).body.requests).toMatchObject([{ user: { id: cy.id }, role: 'commenter' }]); expect((await call(ben.token, 'GET', B + '/members')).body.requests).toBeUndefined()
+  expect((await call(ana.token, 'PUT', `${B}/members/${cy.id}`, { role: 'commenter' })).body.role).toBe('commenter'); expect((await call(ana.token, 'GET', B + '/members')).body.requests).toEqual([])
+  // taken off again, live
+  const live = await join(ben.token, b.id); expect((await call(ana.token, 'DELETE', `${B}/members/${ben.id}`)).status).toBe(204); await until(() => live.closes.includes(4403)); live.close(); expect((await call(ben.token, 'GET', B)).status).toBe(404); expect((await me(ben.token)).shared).toBe(false)
+  // a stranger's id cannot be put on a board, and a role given to a guest replaces the one from the link
+  expect((await call(ana.token, 'PUT', `${B}/members/${(await account('Eve')).id}`, { role: 'editor' })).status).toBe(404)
+  const link = (await call(ana.token, 'POST', B + '/links', { role: 'editor' })).body.url.split('/s/')[1], g = decodeURIComponent(/mirro=([^;]+)/.exec((await call(null, 'POST', `/api/share/${link}/join`, { name: 'Gus' })).headers.get('set-cookie')!)![1]), gus = (await me(g)).user.id
+  expect((await call(ana.token, 'PUT', `${B}/members/${gus}`, { role: 'viewer' })).body.role).toBe('viewer'); expect((await call(g, 'POST', B + '/objects', sticky())).status).toBe(403); expect((await call(ana.token, 'PUT', `${B}/members/${gus}`, { role: 'owner' })).status).toBe(409)
+}, 30_000)
 
 test('a cookie works only from our own pages', async () => {
   const a = await account('Cy'), post = (origin?: string) => fetch(BASE + '/api/workspaces', { method: 'POST', headers: { cookie: 'mirro=' + a.token, 'content-type': 'application/json', ...(origin ? { origin } : {}) }, body: '{"name":"W"}' }).then(r => r.status)

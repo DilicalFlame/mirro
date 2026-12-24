@@ -78,6 +78,8 @@ export async function boardFor(user: string, id: string): Promise<Board | null> 
     left join board_member bm on bm.board_id = b.id and bm.user_id = ${user} where b.id = ${id}`
   return b?.role ? b : null
 }
+/** Boards this person was let into one by one, by a role on the board or by a link. */
+export const letInto = (user: string) => sql`select board_id from board_member where user_id = ${user} union select l.board_id from share_use s join share_link l on l.id = s.link_id where s.user_id = ${user} and ${linkOn}`
 /** 404 when the board cannot be seen, so ids reveal nothing; 403 only when the role is too low. */
 export async function need(c: C, id: string, action: Action, trashed = false): Promise<Board> {
   const b = await boardFor(c.get('user').id, id)
@@ -119,12 +121,12 @@ export const toUser = (user: string, event: object) => publish('user:events', { 
 /** Open sockets of these people close and come back with a new ticket. */
 export const accessChanged = (users: string[] | undefined, board?: string) => { users?.forEach(u => toUser(u, { t: 'access', board })); return publish('access:changed', { users, board }) }
 
-export async function notify(users: string[], n: { kind: 'mention' | 'reply' | 'job' | 'access' | 'invite'; actor?: string; board?: string; thread?: string; comment?: string; body: string; link?: string }) {
+export async function notify(users: string[], n: { kind: 'mention' | 'reply' | 'job' | 'access' | 'added' | 'invite'; role?: Role; actor?: string; board?: string; thread?: string; comment?: string; body: string; link?: string }) {
   const list = [...new Set(users)].filter(u => u && u !== n.actor)
   if (!list.length) return
   const want = ['mention', 'reply', 'job'].includes(n.kind) ? sql`and (notify->>${n.kind})::boolean is distinct from false` : sql``
   for (const { id } of await sql`select id from app_user where id in ${sql(list)} ${want}`) {
-    await sql`insert into notification (id, user_id, kind, actor_id, board_id, thread_id, comment_id, body, link) values (${newId('n')}, ${id}, ${n.kind}, ${n.actor ?? null}, ${n.board ?? null}, ${n.thread ?? null}, ${n.comment ?? null}, ${n.body.slice(0, 300)}, ${n.link ?? null})`
+    await sql`insert into notification (id, user_id, kind, actor_id, board_id, thread_id, comment_id, body, link, role) values (${newId('n')}, ${id}, ${n.kind}, ${n.actor ?? null}, ${n.board ?? null}, ${n.thread ?? null}, ${n.comment ?? null}, ${n.body.slice(0, 300)}, ${n.link ?? null}, ${n.role ?? null})`
     void toUser(id, { t: 'notification', unread: await unread(id) })
   }
 }

@@ -1,10 +1,10 @@
 import { Hono } from 'hono'
 import { randomBytes } from 'node:crypto'
 import { difference, docFrom, listObjects, template, toSvg, type ObjectJson } from '@mirro/board'
-import { http, newId, type BoardObject, type Role } from '@mirro/contracts'
+import { RANK, http, newId, type BoardObject, type Role } from '@mirro/contracts'
 import { signTicket } from '@mirro/contracts/server'
-import { E, Oops, SITE, accessChanged, address, body, boardFor, cur, idFor, limit, linkOn, missing, need, newSession, notify, page, paged, peopleOf, redis, signedIn, sql, sync, toBoard, tooLow, who, workspace, type Board, type C, type Env, type User } from './core.ts'
-import { colourFor, cookie } from './accounts.ts'
+import { E, Oops, SITE, accessChanged, address, body, boardFor, cur, hash, idFor, letInto, limit, linkOn, missing, need, newSession, notify, page, paged, peopleOf, redis, signedIn, sql, sync, toBoard, tooLow, who, workspace, type Board, type C, type Env, type User } from './core.ts'
+import { colourFor, cookie, inviteOut } from './accounts.ts'
 
 const PAGE = 48
 /** Behind Caddy there is one address. Without it, each ticket names one instance, so a retry soon finds a living one. */
@@ -31,7 +31,16 @@ const suggested = { blank: 'Untitled board', retro: 'Retro', journey: 'User jour
 export const suggestTitle = (t: keyof typeof suggested) => (t === 'blank' ? suggested[t] : `${suggested[t]}, ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}`)
 
 export const boards = new Hono<Env>()
-  .use('/boards/*', signedIn).use('/workspaces/:id/boards', signedIn).use('/links/*', signedIn)
+  .use('/boards/*', signedIn).use('/workspaces/:id/boards', signedIn).use('/links/*', signedIn).use('/shared', signedIn)
+  // boards this person was let into without being in their workspace
+  // ponytail: the latest 200, pages when someone is in that many
+  .get('/shared', async c => {
+    const u = c.get('user').id, rows = await sql<any[]>`select b.id, b.title, b.updated_at, w.name as workspace, o.name as owner_name, (select max(upto_seq) from board_snapshot s where s.board_id = b.id) as seq,
+        greatest((select role from board_member m where m.board_id = b.id and m.user_id = ${u}), (select max(l.role) from share_use s join share_link l on l.id = s.link_id where s.user_id = ${u} and l.board_id = b.id and ${linkOn})) as role
+      from board b join workspace w on w.id = b.workspace_id join app_user o on o.id = b.created_by
+      where b.id in (${letInto(u)}) and b.trashed_at is null and not exists (select 1 from workspace_member m where m.workspace_id = b.workspace_id and m.user_id = ${u}) order by b.updated_at desc limit 200`, on = await presence()
+    return c.json({ items: rows.map(({ seq, ...b }) => ({ ...b, online: on[b.id] ?? [], thumb_url: thumb(b.id, seq) })), next: null })
+  })
   .get('/workspaces/:id/boards', async c => {
     const w = await workspace(c, c.req.param('id')), u = c.get('user').id, q = c.req.query('q')?.trim(), f = c.req.query('filter'), p = page(c)
     if (f === 'trash' && !['editor', 'owner'].includes(w.role)) throw tooLow('editor', w.role, 'The trash')
@@ -92,13 +101,15 @@ export const boards = new Hono<Env>()
     return c.json({ ticket: signTicket({ u: u.id, name: u.name, colour: u.colour, role: b.role, b: b.id }, E.TICKET_SECRET), role: b.role, sync_url: SYNC[Math.floor(Math.random() * SYNC.length)] })
   })
   .post('/boards/:id/access-requests', async c => {
-    const b = await need(c, c.req.param('id'), 'board.read'), m = await body(c, http.access), u = c.get('user')
-    if ({ viewer: 1, commenter: 2, editor: 3, owner: 4 }[b.role] >= { viewer: 1, commenter: 2, editor: 3, owner: 4 }[m.role as Role]) throw new Oops(409, 'conflict', 'You already have this role.')
-    const [had] = await sql`select 1 from notification where kind = 'access' and actor_id = ${u.id} and board_id = ${b.id} and created_at > now() - interval '1 day' limit 1`
-    if (had) throw new Oops(409, 'conflict', 'You asked already. The owners have been told.')
-    await notify((await peopleOf(b.id)).filter(p => p.role === 'owner').map(p => p.id), { kind: 'access', actor: u.id, board: b.id, body: m.message || `Asks to be ${m.role === 'editor' ? 'an editor' : 'a ' + m.role}`, link: `/b/${b.id}?share=1` })
-    return c.json({ asked: true }, 202)
+    const id = c.req.param('id'), m = await body(c, http.access), u = c.get('user'), b = await boardFor(u.id, id), asked = () => c.json({ asked: true }, 202)
+    if (b) { await need(c, id, 'board.read'); if (RANK[b.role] >= RANK[m.role]) throw new Oops(409, 'conflict', 'You already have this role.') }
+    else { await limit('ask:' + u.id, 20, 3600); const [there] = await sql`select 1 from board where id = ${id} and trashed_at is null`; if (!there) return asked() } // the same answer, so ids still reveal nothing
+    const [had] = await sql`select 1 from notification where kind = 'access' and actor_id = ${u.id} and board_id = ${id} and created_at > now() - interval '1 day' limit 1`
+    if (had) { if (!b) return asked(); throw new Oops(409, 'conflict', 'You asked already. The owners have been told.') }
+    await notify((await peopleOf(id)).filter(p => p.role === 'owner').map(p => p.id), { kind: 'access', actor: u.id, board: id, role: m.role, body: m.message || `Asks to be ${m.role === 'editor' ? 'an editor' : 'a ' + m.role}`, link: `/b/${id}?share=1` })
+    return asked()
   })
+  .delete('/boards/:id/access-requests/:user', async c => { const b = await need(c, c.req.param('id'), 'board.share'); await sql`update notification set role = null where kind = 'access' and board_id = ${b.id} and actor_id = ${c.req.param('user')}`; return c.body(null, 204) })
 
   /* ---------- objects: the contract from the brief ---------- */
   .get('/boards/:id/objects', async c => { const b = await need(c, c.req.param('id'), 'board.read'); return c.json(await sync.board(b.id, 'objects')) })
@@ -117,18 +128,44 @@ export const boards = new Hono<Env>()
 
   /* ---------- people and links ---------- */
   .get('/boards/:id/members', async c => {
-    const b = await need(c, c.req.param('id'), 'board.read'), order: any = { owner: 0, editor: 1, commenter: 2, viewer: 3 }
-    const items = (await peopleOf(b.id)).sort((x, y) => order[x.role] - order[y.role] || x.name.localeCompare(y.name)).map(({ role, via, given, email, ...user }) => ({ user: b.role === 'owner' ? { ...user, email } : user, role, via, given }))
-    return c.json({ items, next: null })
+    const b = await need(c, c.req.param('id'), 'board.read'), order: any = { owner: 0, editor: 1, commenter: 2, viewer: 3 }, own = b.role === 'owner', people = await peopleOf(b.id)
+    const items = people.sort((x, y) => order[x.role] - order[y.role] || x.name.localeCompare(y.name)).map(({ role, via, given, email, ...user }) => ({ user: own ? { ...user, email } : user, role, via, given }))
+    if (!own) return c.json({ items, next: null })
+    const has = new Map(people.map(p => [p.id, p.role as Role]))
+    const [invites, asks] = await Promise.all([
+      sql`select * from workspace_invite where board_id = ${b.id} and accepted_at is null and expires_at > now() order by email`,
+      sql<any[]>`select distinct on (n.actor_id) u.id, u.name, u.colour, u.email, u.guest, n.role from notification n join app_user u on u.id = n.actor_id where n.board_id = ${b.id} and n.kind = 'access' and n.role is not null and n.created_at > now() - interval '14 days' order by n.actor_id, n.created_at desc`,
+    ])
+    return c.json({ items, invites: invites.map(inviteOut), requests: asks.filter(a => !has.has(a.id) || RANK[has.get(a.id)!] < RANK[a.role as Role]).map(({ role, ...user }) => ({ user, role })), next: null })
+  })
+  /** People with an account are on the board at once. The others get a link that works for one person. */
+  .post('/boards/:id/invites', async c => {
+    const b = await need(c, c.req.param('id'), 'board.share'), m = await body(c, http.boardInvites), u = c.get('user'), added = [], items = []
+    await limit('board-invites:' + u.id, 60, 3600)
+    for (const email of new Set(m.emails)) {
+      const [p] = await sql`select id, name, colour, email from app_user where email = ${email}`
+      if (p) { added.push({ user: p, role: await give(b, u.id, p.id, m.role, true) }); continue }
+      const token = randomBytes(24).toString('base64url')
+      await sql`delete from workspace_invite where board_id = ${b.id} and email = ${email} and accepted_at is null`
+      const [i] = await sql`insert into workspace_invite (id, workspace_id, board_id, token_hash, email, role, invited_by, expires_at) values (${newId('i')}, ${b.workspace_id}, ${b.id}, ${hash(token)}, ${email}, ${m.role}, ${u.id}, now() + interval '14 days') returning *`
+      items.push({ ...inviteOut(i), url: `${SITE}/invite/${token}` })
+    }
+    return c.json({ added, items }, 201)
   })
   .put('/boards/:id/members/:user', async c => {
     const b = await need(c, c.req.param('id'), 'board.share'), { role } = await body(c, http.role), user = c.req.param('user')
-    const [m] = await sql`select 1 from workspace_member where workspace_id = ${b.workspace_id} and user_id = ${user}`; if (!m) throw new Oops(404, 'not_found', 'This person is not in the workspace.')
+    const [p] = await sql`select guest from app_user u where id = ${user} and (id in (select user_id from workspace_member where workspace_id = ${b.workspace_id} union select user_id from board_member where board_id = ${b.id} union select s.user_id from share_use s join share_link l on l.id = s.link_id where l.board_id = ${b.id} and ${linkOn})
+      or exists (select 1 from notification where board_id = ${b.id} and kind = 'access' and role is not null and actor_id = u.id))`
+    if (!p) throw new Oops(404, 'not_found', 'This person is not on the board or in the workspace. Invite them by email.')
+    if (role === 'owner' && p.guest) throw new Oops(409, 'conflict', 'A guest cannot own a board. They need an account first.')
     if (role !== 'owner') await lastOwner(b, user)
-    await sql`insert into board_member values (${b.id}, ${user}, ${role}) on conflict (board_id, user_id) do update set role = excluded.role`
-    await accessChanged([user], b.id); return c.json({ user_id: user, role })
+    return c.json({ user_id: user, role: await give(b, c.get('user').id, user, role) })
   })
-  .delete('/boards/:id/members/:user', async c => { const b = await need(c, c.req.param('id'), 'board.share'), user = c.req.param('user'); await lastOwner(b, user); await sql`delete from board_member where board_id = ${b.id} and user_id = ${user}`; await accessChanged([user], b.id); return c.body(null, 204) })
+  .delete('/boards/:id/members/:user', async c => {
+    const b = await need(c, c.req.param('id'), 'board.share'), user = c.req.param('user'); await lastOwner(b, user)
+    await sql.begin(async t => { await t`delete from board_member where board_id = ${b.id} and user_id = ${user}`; await t`delete from share_use where user_id = ${user} and link_id in (select id from share_link where board_id = ${b.id})` })
+    await accessChanged([user], b.id); return c.body(null, 204)
+  })
   .get('/boards/:id/people', async c => {
     const b = await need(c, c.req.param('id'), 'comment.write'), q = (c.req.query('q') ?? '').toLowerCase()
     return c.json({ items: (await peopleOf(b.id)).filter(p => p.name.toLowerCase().split(/\s+/).some((w: string) => w.startsWith(q)) || p.name.toLowerCase().startsWith(q)).slice(0, 8).map(p => ({ id: p.id, name: p.name, colour: p.colour, role: p.role })) })
@@ -173,6 +210,18 @@ async function named(list: any[]) {
   const ids = [...new Set(list.flatMap(v => v.actors))]; if (!ids.length) return list
   const at = new Map((await sql`select id, name, colour from app_user where id in ${sql(ids)}`).map(u => [u.id, u]))
   return list.map(v => ({ ...v, actors: v.actors.map((a: string) => at.get(a)).filter(Boolean) }))
+}
+/** Gives a role on one board, in place of what a link gave, and answers with the role that counts: the workspace may allow more. */
+async function give(b: Board, by: string, user: string, role: Role, raise = false): Promise<Role> {
+  const before = (await boardFor(user, b.id))?.role; if (raise && before && RANK[before] >= RANK[role]) return before
+  await sql.begin(async t => {
+    await t`insert into board_member values (${b.id}, ${user}, ${role}) on conflict (board_id, user_id) do update set role = excluded.role`
+    await t`delete from share_use where user_id = ${user} and link_id in (select id from share_link where board_id = ${b.id})`
+    await t`update notification set role = null where kind = 'access' and board_id = ${b.id} and actor_id = ${user}`
+  })
+  await accessChanged([user], b.id); const now = (await boardFor(user, b.id))!.role
+  if (!before || RANK[now] > RANK[before]) await notify([user], { kind: 'added', actor: by, board: b.id, body: `You can ${{ viewer: 'view', commenter: 'view and comment', editor: 'edit', owner: 'edit and share' }[now]}` })
+  return now
 }
 async function lastOwner(b: Board, user: string) {
   const people = await peopleOf(b.id), left = people.filter(p => p.role === 'owner' && p.id !== user), [ws] = await sql`select role from workspace_member where workspace_id = ${b.workspace_id} and user_id = ${user}`
