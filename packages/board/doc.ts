@@ -1,10 +1,13 @@
 import * as Y from 'yjs'
 import { generateKeyBetween } from 'fractional-indexing'
-import { FILLS, LIMITS, OBJECT_TYPES, type BoardObject, type ObjectType } from '@mirro/contracts'
+import { FILLS, GRIDS, LIMITS, OBJECT_TYPES, PLAIN, THEMES, type Look, type BoardObject, type ObjectType } from '@mirro/contracts'
 
 /* One Y.Doc per board: `objects` by id, `runs` by run id, `meta`. */
 export const objectsOf = (d: Y.Doc) => d.getMap('objects') as Y.Map<Y.Map<any>>
 export const runsOf = (d: Y.Doc) => d.getMap('runs') as Y.Map<Run>
+
+/** How the board looks lives beside its objects. Anything unknown falls back to the plain look. */
+export function lookOf(d: Y.Doc): Look { const m = d.getMap('meta'), t = m.get('theme') as any, g = m.get('grid') as any; return { theme: Object.hasOwn(THEMES, t ?? '') ? t : PLAIN.theme, grid: GRIDS.includes(g) ? g : PLAIN.grid, hand: m.get('hand') === true } }
 
 export type ObjectJson = Partial<BoardObject> & Record<string, any>
 export type Patch = Record<string, Record<string, any>>
@@ -16,8 +19,8 @@ export type Changeset = {
 }
 export type Run = { id: string; kind: string; label: string; who: string; name: string; at: string; state: 'applied' | 'undone'; cs?: Changeset; version?: string }
 
-export const SIZE: Record<ObjectType, [number, number]> = { sticky: [160, 160], rect: [160, 90], ellipse: [160, 100], text: [240, 40], connector: [160, 0], frame: [480, 360] }
-const FILL: Record<ObjectType, string> = { sticky: 'canary', rect: 'white', ellipse: 'white', text: 'none', connector: 'none', frame: 'white' }
+export const SIZE: Record<ObjectType, [number, number]> = { sticky: [160, 160], rect: [160, 90], ellipse: [160, 100], text: [240, 40], connector: [160, 0], frame: [480, 360], draw: [80, 80], image: [320, 240] }
+const FILL: Record<ObjectType, string> = { sticky: 'canary', rect: 'white', ellipse: 'white', text: 'none', connector: 'none', frame: 'white', draw: 'none', image: 'none' }
 
 export function toJson(id: string, m: Y.Map<any>): BoardObject {
   const j: any = { id }
@@ -33,6 +36,8 @@ export function valid(o: any): o is BoardObject {
   if (typeof o.z !== 'string' || o.z.length > 200 || !(FILLS as readonly string[]).includes(o.fill)) return false
   if (![o.x, o.y, o.w, o.h].every(n => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= LIMITS.coord)) return false
   if (o.type !== 'connector' && (o.w < 8 || o.h < 8)) return false
+  if (o.type === 'draw' && !(Array.isArray(o.pts) && o.pts.length >= 4 && o.pts.length <= LIMITS.points && o.pts.length % 2 === 0 && o.pts.every((n: any) => Number.isInteger(n) && n >= 0 && n <= 10_000))) return false
+  if (o.type === 'image' && !/^f_[0-9a-f]{32}$/.test(o.src)) return false
   for (const e of [o.from, o.to]) if (e != null && typeof e.id !== 'string') return false
   return (o.style == null || typeof o.style === 'object') && (o.frame == null || typeof o.frame === 'string')
 }
@@ -57,7 +62,7 @@ function make(j: ObjectJson) {
 /** Fills in what a caller may leave out. */
 export function complete(o: ObjectJson, by: string, z: string): ObjectJson {
   const type = o.type as ObjectType, [w, h] = SIZE[type], line = type === 'connector'
-  return { type, x: o.x ?? 0, y: o.y ?? 0, w: line ? o.w ?? w : Math.max(8, o.w ?? w), h: line ? o.h ?? h : Math.max(8, o.h ?? h), text: o.text ?? '', fill: o.fill ?? FILL[type], z: o.z ?? z, frame: o.frame, from: o.from, to: o.to, style: o.style, created_by: o.created_by ?? by }
+  return { type, x: o.x ?? 0, y: o.y ?? 0, w: line ? o.w ?? w : Math.max(8, o.w ?? w), h: line ? o.h ?? h : Math.max(8, o.h ?? h), text: o.text ?? '', fill: o.fill ?? FILL[type], z: o.z ?? z, frame: o.frame, from: o.from, to: o.to, style: o.style, pts: o.pts, src: o.src, created_by: o.created_by ?? by }
 }
 export function topZ(d: Y.Doc) { let top: string | null = null; for (const m of objectsOf(d).values()) { const z = m.get('z'); if (typeof z === 'string' && (top === null || z > top)) top = z } return top }
 export const nextZ = (z: string | null) => { try { return generateKeyBetween(z, null) } catch { return generateKeyBetween(null, null) } }

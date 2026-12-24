@@ -104,6 +104,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@fontsource/shantell-sans':
+        specifier: ^5.3.1
+        version: 5.3.1
       '@hocuspocus/provider':
         specifier: ^4.11.0
         version: 4.11.0(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
@@ -198,6 +201,9 @@ importers:
       fractional-indexing:
         specifier: ^4.0.0
         version: 4.0.0
+      perfect-freehand:
+        specifier: ^1.2.3
+        version: 1.2.3
       yjs:
         specifier: 13.6.33
         version: 13.6.33
@@ -737,6 +743,9 @@ packages:
 
   '@fontsource/ibm-plex-sans@5.3.1':
     resolution: {integrity: sha512-hoPG0UApEs3Ih291ylTaf0nRsX8XJOC6xixDJrjyycEUtsNaEG7u4d2YSljBtxfeMtyBJYITGZXq2ssa1J4nQA==}
+
+  '@fontsource/shantell-sans@5.3.1':
+    resolution: {integrity: sha512-uO9hOmgEh1f92v01p4zu3ffszZKheVLVLOAoNxfNw5vW69PUxhzSukxbHYn4qTc2Lj9yrTvc65ofiS7D/QPhdQ==}
 
   '@hocuspocus/common@4.11.0':
     resolution: {integrity: sha512-4EsNF/YR3LUgkKMM1EmLxnfg6HfOB7FFornYAQ2Yk6VYUiUSs5/+ee17eW2qfvaTN6nEbITDqJTlE8OThdjRiQ==}
@@ -2261,6 +2270,9 @@ packages:
     resolution: {integrity: sha512-3O/iVVsJAPsOnpwWIeD+d6z/7PmqApyQePUtCndjatj/9I5LylHvt5qluFaBT3I5h3r1ejfR056c+FCv+NnNXg==}
     engines: {node: 18 || 20 || >=22}
 
+  perfect-freehand@1.2.3:
+    resolution: {integrity: sha512-bHZSfqDHGNlPpgH2yxXgPHlQSPpEbo+qg7li0M78J9vNAi2yjwLeA4x79BEQhX44lEWpCLSFCeRZwpw0niiXPA==}
+
   performance-now@2.1.0:
     resolution: {integrity: sha512-7EAHlyLHI56VEIdK57uwHdHKIaAGbnXPiw0yWbarQZOKaKpvUIgW0jWRVLiatnM+XXlSwsanIBH/hzGMJulMow==}
 
@@ -3558,6 +3570,8 @@ snapshots:
   '@fontsource/ibm-plex-mono@5.3.2': {}
 
   '@fontsource/ibm-plex-sans@5.3.1': {}
+
+  '@fontsource/shantell-sans@5.3.1': {}
 
   '@hocuspocus/common@4.11.0':
     dependencies:
@@ -4874,6 +4888,8 @@ snapshots:
     dependencies:
       lru-cache: 11.6.6
       minipass: 7.1.3
+
+  perfect-freehand@1.2.3: {}
 
   performance-now@2.1.0:
     optional: true

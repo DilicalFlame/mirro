@@ -1,5 +1,6 @@
 import type { BoardObject, End } from '@mirro/contracts'
 import type { ObjectJson, Ops, Patch } from './doc.ts'
+import { rim } from './shapes.ts'
 
 export type Box = { x: number; y: number; w: number; h: number }
 export type Pt = [number, number]
@@ -15,7 +16,7 @@ export const boundsOf = (list: Box[]): Box | null => {
 export const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 export const inside = (a: Box, b: Box) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h
 export const centre = (o: Box): Pt => [o.x + o.w / 2, o.y + o.h / 2]
-export const anchor = (o: Box, s: Side): Pt => (s === 'n' ? [o.x + o.w / 2, o.y] : s === 's' ? [o.x + o.w / 2, o.y + o.h] : s === 'w' ? [o.x, o.y + o.h / 2] : [o.x + o.w, o.y + o.h / 2])
+export const anchor = (o: Box & Partial<Pick<BoardObject, 'type' | 'style'>>, s: Side): Pt => (o.style?.shape && o.type === 'rect' ? rim(o, OUT[s]) : s === 'n' ? [o.x + o.w / 2, o.y] : s === 's' ? [o.x + o.w / 2, o.y + o.h] : s === 'w' ? [o.x, o.y + o.h / 2] : [o.x + o.w, o.y + o.h / 2])
 const OUT: Record<Side, Pt> = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] }
 
 /** The side that faces a point; "auto" keeps choosing it as shapes move. */
@@ -33,10 +34,16 @@ export function connectorPoints(c: Pick<BoardObject, 'x' | 'y' | 'w' | 'h' | 'fr
   const sa = a && pick(c.from, a, b ? centre(b) : freeB), sb = b && pick(c.to, b, a ? centre(a) : freeA)
   const p = a ? anchor(a, sa!) : freeA, q = b ? anchor(b, sb!) : freeB
   if (c.style?.route === 'straight' || (!a && !b)) return [p, q]
+  if (c.style?.route === 'curve') return curve(p, sa ? OUT[sa] : null, q, sb ? OUT[sb] : null)
   const flat = Math.abs(q[0] - p[0]) >= Math.abs(q[1] - p[1])
   const da = sa ? OUT[sa] : flat ? ([Math.sign(q[0] - p[0]) || 1, 0] as Pt) : ([0, Math.sign(q[1] - p[1]) || 1] as Pt)
   const db = sb ? OUT[sb] : ([-da[0], -da[1]] as Pt)
   return elbow(p, da, q, db)
+}
+/** Leaves and arrives square to the shapes, and swings through between them. */
+function curve(p: Pt, da: Pt | null, q: Pt, db: Pt | null): Pt[] {
+  const dx = q[0] - p[0], dy = q[1] - p[1], len = Math.hypot(dx, dy) || 1, k = Math.min(240, Math.max(30, len * 0.45)), u: Pt = [dx / len, dy / len], a = da ?? u, b = db ?? ([-u[0], -u[1]] as Pt), c: Pt = [p[0] + a[0] * k, p[1] + a[1] * k], d: Pt = [q[0] + b[0] * k, q[1] + b[1] * k]
+  return tidy(Array.from({ length: 25 }, (_, i) => { const t = i / 24, s = 1 - t, m = [s * s * s, 3 * s * s * t, 3 * s * t * t, t * t * t]; return [m[0] * p[0] + m[1] * c[0] + m[2] * d[0] + m[3] * q[0], m[0] * p[1] + m[1] * c[1] + m[2] * d[1] + m[3] * q[1]] as Pt }))
 }
 function elbow(p: Pt, da: Pt, q: Pt, db: Pt): Pt[] {
   const S = 20, ha = da[0] !== 0, hb = db[0] !== 0

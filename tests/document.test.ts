@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { apply, applyRun, boundsOf, clusterLayout, combine, connectorPoints, difference, docFrom, flipRun, listObjects, objectsOf, overlaps, removal, revert, template, toSvg, valid } from '@mirro/board'
+import { FILLS, GRIDS, PALETTE, PLAIN, SHAPES, STROKES, THEMES, contrast, inkOn, paletteOf, type BoardObject, type ThemeId } from '@mirro/contracts'
+import { anchor, apply, applyRun, boundsOf, clusterLayout, combine, connectorPoints, difference, docFrom, flipRun, guess, inkBox, inkPoints, insideOutline, listObjects, lookOf, objectsOf, outline, overlaps, removal, revert, template, toSvg, valid } from '@mirro/board'
 
 const sync = (...ds: Y.Doc[]) => { for (let i = 0; i < 2; i++) for (const a of ds) for (const b of ds) if (a !== b) Y.applyUpdate(b, Y.encodeStateAsUpdate(a, Y.encodeStateVector(b))) }
 const get = (d: Y.Doc, id: string) => listObjects(d).find(o => o.id === id)
@@ -83,4 +84,45 @@ test('templates are valid boards and svg escapes text', () => {
   for (const k of ['retro', 'journey', 'system', 'brainstorm', 'decision'] as const) { const d = new Y.Doc(), t = template(k, id); apply(d, 'a', { create: t }); expect(listObjects(d)).toHaveLength(Object.keys(t).length) }
   const d = new Y.Doc(); apply(d, 'a', { create: { s: note(0, '<script>alert("x")</script>') } }); expect(toSvg(listObjects(d))).not.toContain('<script')
   expect(valid({ ...get(d, 's'), x: NaN })).toBe(false); expect(valid({ ...get(d, 's'), fill: 'url(javascript:1)' })).toBe(false)
+})
+
+/* ---------- looks, shapes and drawings ---------- */
+test('every theme keeps text and lines readable on every colour', () => {
+  for (const theme of Object.keys(THEMES) as ThemeId[]) for (const mine of theme === 'paper' ? [false, true] : [false]) {
+    const P = paletteOf({ ...PLAIN, theme }, mine), at = `${theme}${mine ? ' at night' : ''}`; for (const v of Object.values(P)) expect(v, at).toMatch(/^#[0-9A-F]{6}$/i)
+    for (const f of FILLS) if (P[f]) expect(contrast(P[f], inkOn(P[f], P.ink)), `${at}: text on ${f}`).toBeGreaterThanOrEqual(4.5)
+    for (const k of ['ink', 'slate', 'cobalt', 'red', 'orange', 'green', 'purple']) expect(contrast(P[k], P.canvas), `${at}: ${k} on the board`).toBeGreaterThanOrEqual(k === 'orange' ? 3 : 4)
+  }
+  for (const c of [...FILLS, ...STROKES]) if (c !== 'none') expect(PALETTE[c], c).toBeTruthy()
+})
+test('a look from a stranger falls back to the plain one', () => {
+  const d = new Y.Doc(), m = d.getMap('meta'); expect(lookOf(d)).toEqual(PLAIN)
+  m.set('theme', 'constructor'); m.set('grid', { a: 1 }); m.set('hand', 'yes'); expect(lookOf(d)).toEqual(PLAIN)
+  m.set('theme', 'chalk'); m.set('grid', GRIDS[1]); m.set('hand', true); expect(lookOf(d)).toEqual({ theme: 'chalk', grid: 'grid', hand: true })
+})
+test('drawings and pictures are checked like everything else', () => {
+  const o = { id: 'a', x: 0, y: 0, w: 80, h: 80, text: '', fill: 'none', z: 'a0' }, draw = (pts: any) => valid({ ...o, type: 'draw', pts })
+  expect(draw([0, 0, 10000, 10000])).toBe(true); for (const bad of [undefined, [], [1, 2, 3], [0, 0, 1, 10001], [0, 0, 1.5, 2], [0, 0, NaN, 1], Array(4002).fill(1)]) expect(draw(bad)).toBe(false)
+  expect(valid({ ...o, type: 'image', src: 'f_' + 'a'.repeat(32) })).toBe(true); for (const src of [undefined, 'https://example.test/x.png', 'f_../../me']) expect(valid({ ...o, type: 'image', src })).toBe(false)
+})
+test('a stroke keeps its place and size, however long it is', () => {
+  const l = Array.from({ length: 9000 }, (_, i): [number, number] => [100 + i / 10, 50 + 40 * Math.sin(i / 7)]), b = inkBox(l, 0.1, 4000); expect(b.pts.length).toBeLessThanOrEqual(4000); expect(b.x).toBeCloseTo(100); expect(b.w).toBeCloseTo(899.9, 0)
+  const back = inkPoints(b); expect(back[0][0]).toBeCloseTo(100, 0); expect(back.at(-1)![0]).toBeCloseTo(999.9, 0); for (const one of [[[5, 5]], [[0, 0], [90, 0]]] as [number, number][][]) expect(valid({ id: 'a', type: 'draw', text: '', fill: 'none', z: 'a0', ...inkBox(one, 1, 4000) })).toBe(true)
+})
+test('a held stroke becomes the shape it was meant to be', () => {
+  const round = (pts: [number, number][]) => pts.flatMap((p, i) => { const q = pts[(i + 1) % pts.length]; return Array.from({ length: 20 }, (_, k): [number, number] => [p[0] + ((q[0] - p[0]) * k) / 20 + Math.sin(k * 5 + i) * 2, p[1] + ((q[1] - p[1]) * k) / 20 + Math.cos(k * 3 + i) * 2]) })
+  const kind = (pts: [number, number][]) => guess(pts)?.kind
+  expect(kind(round([[0, 0], [200, 4], [196, 120], [2, 118]]))).toBe('rect'); expect(kind(round([[100, 0], [200, 60], [100, 120], [0, 60]]))).toBe('diamond'); expect(kind(round([[100, 0], [200, 120], [0, 120]]))).toBe('triangle')
+  expect(kind(Array.from({ length: 60 }, (_, i) => [100 + 100 * Math.cos(i / 9.6), 60 + 60 * Math.sin(i / 9.6)]))).toBe('ellipse'); expect(kind(Array.from({ length: 30 }, (_, i) => [i * 8, i * 3 + Math.sin(i)]))).toBe('line')
+  expect(kind(Array.from({ length: 80 }, (_, i) => [i * 4, 40 * Math.sin(i / 5)]))).toBeUndefined() // a wave stays a wave
+})
+test('lines join a shape at its edge, not at its box', () => {
+  const box = { x: 0, y: 0, w: 200, h: 100, type: 'rect' as const }, get = (o: any) => (i: string) => (i === 'a' ? o : { x: 400, y: 0, w: 100, h: 100 }) as any
+  expect(anchor({ ...box, style: { shape: 'triangle' } }, 'e')[0]).toBeCloseTo(150); expect(anchor(box, 'e')).toEqual([200, 50])
+  for (const shape of SHAPES) { const o = { ...box, style: { shape } }, { pts } = outline(o); expect(insideOutline(pts, 100, 50), shape).toBe(true); expect(insideOutline(pts, 1, 1) && shape !== 'bubble', shape).toBe(false); for (const p of pts) { expect(p[0]).toBeGreaterThan(-0.5); expect(p[0]).toBeLessThan(200.5); expect(p[1]).toBeGreaterThan(-0.5); expect(p[1]).toBeLessThan(100.5) } }
+  const c = connectorPoints({ x: 0, y: 0, w: 0, h: 0, from: { id: 'a' }, to: { id: 'b' }, style: { route: 'curve' } }, get({ ...box, style: { shape: 'diamond' } })); expect(c[0]).toEqual([200, 50]); expect(c.at(-1)).toEqual([400, 50])
+})
+test('both looks export every kind of object, the same way each time', () => {
+  const list = [...SHAPES.map((shape, i) => ({ type: 'rect', style: { shape, stroke: 'red', width: 2 }, x: i * 200 })), { type: 'ellipse', x: 0 }, { type: 'sticky', x: 0, fill: 'mint' }, { type: 'draw', x: 0, pts: [0, 0, 5000, 9000, 10000, 0] }, { type: 'image', x: 0, src: 'f_' + 'b'.repeat(32) }, { type: 'connector', x: 0, w: 90, h: 40, style: { route: 'curve', dash: true } }].map((o, i) => ({ id: 'o' + i, y: 0, w: 160, h: 90, text: 'a & b', fill: 'white', z: 'a' + i, ...o })) as unknown as BoardObject[]
+  for (const hand of [false, true]) for (const theme of ['paper', 'chalk'] as const) { const svg = () => toSvg(list, { look: { ...PLAIN, theme, hand }, image: () => 'data:image/png;base64,AA==' }); expect(svg()).toBe(svg()); expect(svg()).not.toMatch(/NaN|undefined|Infinity/) }
 })

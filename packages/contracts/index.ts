@@ -22,12 +22,44 @@ export const ROLE_WORDS: Record<Role, { name: string; short: string; can: string
 export const PALETTE: Record<string, string> = {
   ink: '#171A21', body: '#2A2F38', slate: '#565E6C', muted: '#6E7685', edge: '#D5D9E0', line: '#E8EAEF', mist: '#E4E8F0', paper: '#F5F6F8', canvas: '#FAFAFB', white: '#FFFFFF',
   'cobalt-deep': '#1A37A8', cobalt: '#2348D6', 'cobalt-mid': '#AFC0FA', 'cobalt-soft': '#EDF1FE', canary: '#FFE07A', 'canary-soft': '#FFF6D6', 'canary-ink': '#6B5200',
+  rose: '#FFC7CE', peach: '#FFD0A8', mint: '#BCEACD', lilac: '#DACBFA', red: '#D22F3A', orange: '#C9640A', green: '#1B8048', purple: '#7A3FD1',
 }
-export const FILLS = ['canary', 'cobalt-soft', 'mist', 'white', 'paper', 'none'] as const
+export const FILLS = ['canary', 'cobalt-soft', 'mist', 'white', 'paper', 'none', 'rose', 'peach', 'mint', 'lilac'] as const // saved outlines refer to these by place: add at the end
+export const STROKES = ['ink', 'slate', 'cobalt', 'red', 'orange', 'green', 'purple'] as const
+export const COLOUR_WORDS: Record<string, string> = { canary: 'Yellow', 'cobalt-soft': 'Light blue', mist: 'Grey', white: 'White', paper: 'Pale', none: 'No fill', rose: 'Pink', peach: 'Orange', mint: 'Green', lilac: 'Purple', ink: 'Black', slate: 'Grey', cobalt: 'Blue', red: 'Red', orange: 'Orange', green: 'Green', purple: 'Purple', 'cobalt-deep': 'Dark blue' }
 export const USER_COLOURS = ['canary', 'cobalt', 'ink', 'slate', 'cobalt-deep'] as const
 
+/* ---------- themes: objects store the names of colours, a theme says what the names look like ---------- */
+type Theme = { name: string; dark?: boolean; grid: Grid; pal: Record<string, string> }
+export const GRIDS = ['dots', 'grid', 'lines', 'none'] as const
+export type Grid = (typeof GRIDS)[number]
+const NIGHT = {
+  ink: '#ECEEF3', body: '#D5D9E0', slate: '#A9B1C0', muted: '#8A93A3', edge: '#454D5C', line: '#2B313C', mist: '#343C4A', paper: '#232933', canvas: '#14171D', white: '#1D222B', cobalt: '#8AA4FF', 'cobalt-mid': '#4A5FAE', 'cobalt-soft': '#26355F', 'cobalt-deep': '#A9BCFF',
+  canary: '#F0CD58', 'canary-soft': '#3A331B', 'canary-ink': '#F0CD58', rose: '#E89BA6', peach: '#E9AE7E', mint: '#8DD0A8', lilac: '#B9A4EA', red: '#FF7F85', orange: '#FFA552', green: '#62D08E', purple: '#BB9AFF',
+}
+export const THEMES = {
+  paper: { name: 'Paper', grid: 'dots', pal: {} },
+  kraft: { name: 'Kraft', grid: 'dots', pal: { ink: '#33261A', body: '#4A3A29', slate: '#6B563D', muted: '#7F6A4F', edge: '#C7B18B', line: '#DCCBAE', mist: '#DBCAAD', paper: '#F3E8D4', canvas: '#ECDFC8', white: '#FCF7EC', cobalt: '#2A54A6', 'cobalt-mid': '#9DB3D8', 'cobalt-soft': '#D3DEEA', canary: '#F7D26B', rose: '#F0B4A6', peach: '#F2C092', mint: '#C4D8AA', lilac: '#D6C2DC', red: '#B4332B', orange: '#A95409', green: '#3F6B2E', purple: '#6B3F8E' } },
+  blossom: { name: 'Blossom', grid: 'none', pal: { ink: '#3D1D29', body: '#542F3C', slate: '#85556A', muted: '#96667A', edge: '#EFC1CE', line: '#F8DCE4', mist: '#FADFE7', paper: '#FFF7F9', canvas: '#FFF1F4', canary: '#FFE7A6', rose: '#FFB9C7', 'cobalt-soft': '#E6E9FF' } },
+  chalk: { name: 'Chalkboard', dark: true, grid: 'none', pal: { ...NIGHT, ink: '#F3F5EE', body: '#E2E8E0', slate: '#C5D1CA', muted: '#A3B4AB', edge: '#6B867B', line: '#3A5249', mist: '#446056', paper: '#354C43', canvas: '#24352F', white: '#2C4039', cobalt: '#9CCBFF', 'cobalt-mid': '#5A83AB', 'cobalt-soft': '#38596F', canary: '#F5E08B', rose: '#F2AEB5', peach: '#F4C49D', mint: '#ACDFBC', lilac: '#CBBAEE', red: '#FF9F97', orange: '#FFC07D', green: '#92E2AD', purple: '#D3B9FF' } },
+  blueprint: { name: 'Blueprint', dark: true, grid: 'grid', pal: { ...NIGHT, ink: '#F1F6FF', body: '#DCE7FB', slate: '#C3D4F4', muted: '#A2BAE4', edge: '#7A9CDA', line: '#2F569E', mist: '#33609F', paper: '#25508F', canvas: '#17386F', white: '#1D4483', cobalt: '#A6C8FF', 'cobalt-mid': '#5F88CC', 'cobalt-soft': '#2C5CA6', canary: '#FFE07A', rose: '#FFB3C0', peach: '#FFC79A', mint: '#A5E3C0', lilac: '#CDBDFF', red: '#FF9AA0', orange: '#FFBC78', green: '#8BE5AE', purple: '#D2BCFF' } },
+} satisfies Record<string, Theme>
+export type ThemeId = keyof typeof THEMES
+/** How a board looks. It belongs to the board, so everybody sees the same. */
+export type Look = { theme: ThemeId; grid: Grid; hand: boolean }
+export const PLAIN: Look = { theme: 'paper', grid: 'dots', hand: false }
+/** Paper follows each person's own light or dark setting; the others look the same to all. */
+export const isDark = (l: Look, mine = false) => (l.theme === 'paper' ? mine : !!(THEMES[l.theme] as Theme).dark)
+const made = new Map<string, Record<string, string>>()
+export function paletteOf(l: Look, mine = false) { const k = l.theme + (l.theme === 'paper' && mine ? '*' : ''); let p = made.get(k); if (!p) made.set(k, (p = { ...PALETTE, ...(k === 'paper*' ? NIGHT : THEMES[l.theme].pal) })); return p }
+const bright = (hex: string) => { const [r, g, b] = [1, 3, 5].map(i => { const c = parseInt(hex.slice(i, i + 2), 16) / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4 }); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
+export const contrast = (a: string, b: string) => { const [x, y] = [bright(a), bright(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) }
+const inks = new Map<string, string>()
+/** The colour of text on a background: the board's own ink, or its opposite where that would be hard to read. */
+export function inkOn(bg: string | undefined, ink: string) { if (!bg) return ink; const k = bg + ink; let c = inks.get(k); if (!c) inks.set(k, (c = contrast(bg, ink) >= 4.5 ? ink : contrast(bg, '#171A21') >= contrast(bg, '#FFFFFF') ? '#171A21' : '#FFFFFF')); return c }
+
 /* ---------- limits ---------- */
-export const LIMITS = { objects: 10_000, message: 2 * 1024 * 1024, coord: 1e7, text: 5000, people: 100, perSecond: 60, burst: 200, aiObjects: 1000, aiChars: 60_000, aiPerDay: 100 }
+export const LIMITS = { objects: 10_000, message: 2 * 1024 * 1024, coord: 1e7, text: 5000, people: 100, perSecond: 60, burst: 200, aiObjects: 1000, aiChars: 60_000, aiPerDay: 100, points: 4000, file: 5 * 1024 * 1024, files: 300 }
 
 const ALPHA = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
 /** A letter and 16 random characters: 95 bits, made anywhere, so creation works offline and a retry is harmless. */
@@ -38,13 +70,15 @@ export function newId(prefix: string) {
 }
 
 /* ---------- shapes that travel ---------- */
-export const OBJECT_TYPES = ['sticky', 'rect', 'ellipse', 'text', 'connector', 'frame'] as const
+export const OBJECT_TYPES = ['sticky', 'rect', 'ellipse', 'text', 'connector', 'frame', 'draw', 'image'] as const
 export type ObjectType = (typeof OBJECT_TYPES)[number]
 export type End = { id: string; side?: 'auto' | 'n' | 'e' | 's' | 'w' }
-export type Style = { arrow?: 'end' | 'both' | 'none'; route?: 'elbow' | 'straight'; dash?: boolean; bold?: boolean; align?: 'left' | 'center'; size?: number; link?: string; locked?: boolean; lineage?: string[] }
+export const SHAPES = ['diamond', 'triangle', 'hexagon', 'pill', 'cylinder', 'star', 'bubble'] as const
+export type Shape = (typeof SHAPES)[number]
+export type Style = { /** a rectangle drawn as something else */ shape?: Shape; stroke?: (typeof STROKES)[number]; width?: 1 | 2 | 3; marker?: boolean; arrow?: 'end' | 'both' | 'none'; route?: 'elbow' | 'straight' | 'curve'; dash?: boolean; bold?: boolean; align?: 'left' | 'center'; size?: number; link?: string; locked?: boolean; lineage?: string[] }
 export type BoardObject = {
   id: string; type: ObjectType; x: number; y: number; w: number; h: number; text: string; fill: string; z: string
-  frame?: string; from?: End; to?: End; style?: Style; by: string; at: string; created_by: string
+  frame?: string; from?: End; to?: End; style?: Style; /** a drawing: x, y, x, y … in ten-thousandths of its box */ pts?: number[]; /** a picture: the id of its file */ src?: string; by: string; at: string; created_by: string
 }
 export type Person = { id: string; name: string; colour: string; role: Role }
 export type JobKind = 'cluster' | 'diagram' | 'summary' | 'critique'
