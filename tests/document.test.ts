@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import * as Y from 'yjs'
 import { framed, isPublic, mayFrame } from '../apps/api/frame.ts'
 import { FILLS, GRIDS, PALETTE, PLAIN, SHAPES, STROKES, THEMES, contrast, inkOn, paletteOf, type BoardObject, type ThemeId } from '@mirro/contracts'
-import { address, addLine, cellAt, fitRows, fromSheet, gridOf, moveLine, removeLine, roughly, siteOf, sizeLine, wordsOf, upright, reboxed, leaning, extent, anchor, apply, applyRun, boundsOf, clusterLayout, combine, complete, connectorPoints, difference, docFrom, flipRun, fromExcalidraw, guess, inkBox, inkPoints, insideOutline, listObjects, lookOf, objectsOf, outline, overlaps, removal, revert, template, toSvg, valid } from '@mirro/board'
+import { fromExcalidraw as excali, fromMermaid, mirrored, address, addLine, cellAt, fitRows, fromSheet, gridOf, moveLine, removeLine, roughly, siteOf, sizeLine, wordsOf, upright, reboxed, leaning, extent, anchor, apply, applyRun, boundsOf, clusterLayout, combine, complete, connectorPoints, difference, docFrom, flipRun, fromExcalidraw, guess, inkBox, inkPoints, insideOutline, listObjects, lookOf, objectsOf, outline, overlaps, removal, revert, template, toSvg, valid } from '@mirro/board'
 
 const sync = (...ds: Y.Doc[]) => { for (let i = 0; i < 2; i++) for (const a of ds) for (const b of ds) if (a !== b) Y.applyUpdate(b, Y.encodeStateAsUpdate(a, Y.encodeStateVector(b))) }
 const get = (d: Y.Doc, id: string) => listObjects(d).find(o => o.id === id)
@@ -190,3 +190,22 @@ test('web pages: who allows being shown, and no question ever goes into our own 
   for (const ip of ['8.8.8.8', '172.32.0.1', '2606:4700::1111']) expect(isPublic(ip), ip).toBe(true)
   let hits = 0; const { createServer } = await import('node:net'), s = createServer(c => { hits++; c.destroy() }); await new Promise<void>(r => s.on('error', () => r()).listen(443, '127.0.0.1', r)); try { for (const u of ['https://127.0.0.1/', 'https://localhost/', 'https://2130706433/', 'https://[::ffff:127.0.0.1]/']) expect(await framed(u, own), u).toBe(true); expect(hits).toBe(0) } finally { s.close() }
 })
+test('a mirror: twice is as before, words stay, and lines keep to their sides', () => {
+  const o = (id: string, j: object) => ({ ...complete({ type: 'rect', x: 0, y: 0, ...j } as any, 'x', 'a0'), id }) as BoardObject, l = [o('a', { x: 0, y: 0, w: 100, h: 50, turn: 30, text: 'A' }), o('b', { x: 300, y: 100, w: 80, h: 80 }), o('d', { type: 'draw', x: 50, y: 200, w: 100, h: 100, pts: [0, 0, 10000, 2500] }), o('i', { type: 'image', x: 200, y: 300, w: 90, h: 60, src: 'f_' + '0'.repeat(32) }), o('l', { type: 'connector', x: 10, y: 20, w: 70, h: -30 }), o('c', { type: 'connector', from: { id: 'a', side: 'e' }, to: { id: 'b', side: 'n' } })]
+  for (const k of ['x', 'y'] as const) {
+    const once = (m: BoardObject[]) => { const at = new Map(m.map(o => [o.id, o])), p = mirrored(m, k, i => at.get(i)); return m.map(o => ({ ...o, ...p[o.id] }) as BoardObject) }, m = once(l), twice = once(m), at = Object.fromEntries(m.map(o => [o.id, o]))
+    twice.forEach((o, i) => { for (const f of ['x', 'y', 'w', 'h'] as const) expect(Math.abs(o[f] - l[i][f]), o.id + f).toBeLessThanOrEqual(1); expect(o.pts).toEqual(l[i].pts); expect(o.turn).toBe(l[i].turn); expect(o.style?.flip).toBeUndefined(); expect(valid(o)).toBe(true) })
+    expect(at.a).toMatchObject({ turn: -30, text: 'A' }); expect(at.i.style!.flip).toBe(k); expect(at.d.pts).toEqual(k === 'x' ? [10000, 0, 0, 2500] : [0, 10000, 10000, 7500]); expect([at.c.from!.side, at.c.to!.side]).toEqual(k === 'x' ? ['w', 'n'] : ['e', 's'])
+    expect(toSvg(m, { image: () => 'data:x' })).toContain(k === 'x' ? 'scale(-1 1)' : 'scale(1 -1)')
+  }
+  expect(toSvg([o('f', { style: { opacity: 50 } })])).toContain('<g opacity="0.5">')
+})
+test('Mermaid: a flowchart becomes shapes and lines; anything else is left alone', () => {
+  const f = fromMermaid('```mermaid\nflowchart LR\n  %% note\n  user([User]):::x --> web["Web (app)"] & api\n  subgraph core [Core system]\n    api --> db[(Orders<br/>data)]\n    api -. async .-> q{{Queue}}\n  end\n  q ==> w{Ready?}; w <--> db\n  w -- No --> user\n  w -->|Yes; now| done((End))\n  classDef x fill:#fff\n```')!
+  expect(f.direction).toBe('right'); expect(f.groups).toEqual([{ id: 'g0', text: 'Core system' }]); expect(Object.fromEntries(f.nodes.map(n => [n.id, [n.text, n.shape ?? n.type, n.group]]))).toMatchObject({ user: ['User', 'pill', undefined], web: ['Web (app)', 'rect', undefined], api: ['api', 'rect', 'g0'], db: ['Orders\ndata', 'cylinder', 'g0'], q: ['Queue', 'hexagon', 'g0'], w: ['Ready?', 'diamond', undefined] })
+  expect(f.edges.map(e => [e.from, e.to, e.text, e.arrow, !!e.dash, !!e.wide])).toEqual(expect.arrayContaining([['user', 'web', '', 'end', false, false], ['user', 'api', '', 'end', false, false], ['api', 'q', 'async', 'end', true, false], ['q', 'w', '', 'end', false, true], ['w', 'db', '', 'both', false, false], ['w', 'user', 'No', 'end', false, false]]))
+  expect(fromMermaid('graph TD\nA-->B-->C\nx---y')!.edges.map(e => e.from + e.to + e.arrow)).toEqual(['ABend', 'BCend', 'xynone'])
+  for (const no of ['sequenceDiagram\nA->>B: hi', 'graph of the year\nwas nice', 'hello', '---\nlist', 'graph TD']) expect(fromMermaid(no), no).toBeNull()
+  const at = performance.now(); fromMermaid('graph TD\n' + 'A -- ' + 'x '.repeat(25_000)); expect(performance.now() - at).toBeLessThan(2000)
+})
+test('Excalidraw: groups and opacity come along', () => { const e = (id: string) => ({ id, type: 'rectangle', x: 0, y: 0, width: 50, height: 50, groupIds: ['in', 'out'], opacity: 40 }); expect(excali(JSON.stringify({ type: 'excalidraw', elements: [e('a'), e('b')] }))!.objects.map(o => o.style)).toEqual([{ group: 'out', opacity: 40 }, { group: 'out', opacity: 40 }]) })
