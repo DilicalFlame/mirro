@@ -2,6 +2,14 @@
 
 A shared whiteboard for retros, brainstorms and system design. Everyone edits at once, work done offline merges when you are back, and a facilitator sorts notes into themes, draws diagrams from a sentence, writes the summary and reviews a design.
 
+**On a board**
+
+- Draw with a pen, marker, eraser and laser. Hold still at the end of a stroke and it becomes a clean shape or line.
+- Notes in eight colours, nine shapes, connectors, frames, pictures (paste, drop or pick) and stamps. `Ctrl` and an arrow key grows a flowchart.
+- Everybody sees each other's cursor as the tool in hand, strokes while they are drawn, and what someone writes beside their cursor (`/`).
+- Five themes, four backgrounds and a hand-drawn look belong to the board. Light or dark belongs to each person.
+- Present frame by frame, run a timer, and right-click for the rest. Press `?` for every shortcut.
+
 ## Run it
 
 **Everything in containers.** Needs Docker.
@@ -84,7 +92,8 @@ KILL="docker compose stop sync-1" BASE=http://localhost pnpm test:storm    # and
 - 10,000 objects and 100 people per board are enforced limits; tests go up to 2,000 objects and seven clients.
 - There is no email. Invitations are links to copy, and there is no password reset by mail. Addresses are not verified either: inviting an email lets in whoever signed up with it.
 - Voice notes use the browser's own speech recognition, so they are missing where a browser has none, and some browsers send the audio to their vendor.
-- PDFs use Helvetica. Text outside Latin scripts prints correctly in PNG and SVG only.
+- PDFs use Helvetica. Lines with emoji or other scripts go in as pictures, so they cannot be selected.
+- Pictures need a connection to be added: up to 5 MB each and 300 a board, kept in Postgres. An older version in the history is shown in the board's present look.
 - Across a workspace, search matches board titles. The text of notes is searched inside an open board.
 
 ## Where it differs from the specification
