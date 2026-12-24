@@ -59,7 +59,7 @@ const inks = new Map<string, string>()
 export function inkOn(bg: string | undefined, ink: string) { if (!bg) return ink; const k = bg + ink; let c = inks.get(k); if (!c) inks.set(k, (c = contrast(bg, ink) >= 4.5 ? ink : contrast(bg, '#171A21') >= contrast(bg, '#FFFFFF') ? '#171A21' : '#FFFFFF')); return c }
 
 /* ---------- limits ---------- */
-export const LIMITS = { objects: 10_000, message: 2 * 1024 * 1024, coord: 1e7, text: 5000, people: 100, perSecond: 60, burst: 200, aiObjects: 1000, aiChars: 60_000, aiPerDay: 100, points: 4000, file: 5 * 1024 * 1024, files: 300 }
+export const LIMITS = { objects: 10_000, message: 2 * 1024 * 1024, coord: 1e7, text: 5000, people: 100, perSecond: 60, burst: 200, aiObjects: 1000, aiChars: 60_000, aiPerDay: 100, points: 4000, rows: 100, cols: 30, cell: 1000, file: 5 * 1024 * 1024, files: 300 }
 
 const ALPHA = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
 /** A letter and 16 random characters: 95 bits, made anywhere, so creation works offline and a retry is harmless. */
@@ -70,15 +70,18 @@ export function newId(prefix: string) {
 }
 
 /* ---------- shapes that travel ---------- */
-export const OBJECT_TYPES = ['sticky', 'rect', 'ellipse', 'text', 'connector', 'frame', 'draw', 'image'] as const
+export const OBJECT_TYPES = ['sticky', 'rect', 'ellipse', 'text', 'connector', 'frame', 'draw', 'image', 'table', 'embed'] as const
 export type ObjectType = (typeof OBJECT_TYPES)[number]
 export type End = { id: string; side?: 'auto' | 'n' | 'e' | 's' | 'w' }
 export const SHAPES = ['diamond', 'triangle', 'hexagon', 'pill', 'cylinder', 'star', 'bubble'] as const
 export type Shape = (typeof SHAPES)[number]
-export type Style = { /** a rectangle drawn as something else */ shape?: Shape; stroke?: (typeof STROKES)[number]; width?: 1 | 2 | 3; marker?: boolean; arrow?: 'end' | 'both' | 'none'; route?: 'elbow' | 'straight' | 'curve'; dash?: boolean; bold?: boolean; align?: 'left' | 'center'; size?: number; link?: string; locked?: boolean; lineage?: string[] }
+export type Style = { /** a rectangle drawn as something else */ shape?: Shape; stroke?: (typeof STROKES)[number]; width?: 1 | 2 | 3; marker?: boolean; arrow?: 'end' | 'both' | 'none'; route?: 'elbow' | 'straight' | 'curve'; dash?: boolean; bold?: boolean; align?: 'left' | 'center'; size?: number; link?: string; locked?: boolean; /** the first row of a table is a header unless this is false */ head?: boolean; lineage?: string[] }
+/** A row or a column of a table: its place in the order, and its share of the size. */
+export type Line = { z: string; s: number }
 export type BoardObject = {
   id: string; type: ObjectType; x: number; y: number; w: number; h: number; text: string; fill: string; z: string
   frame?: string; from?: End; to?: End; style?: Style; /** a drawing: x, y, x, y … in ten-thousandths of its box */ pts?: number[]; /** a picture: the id of its file */ src?: string; /** degrees clockwise, about its middle; lines and frames stay upright */ turn?: number; by: string; at: string; created_by: string
+  /** a table: rows, columns and cells, each on its own (see packages/board/table.ts) */ [line: `r:${string}` | `c:${string}`]: Line; [cell: `t:${string}`]: string
 }
 export type Person = { id: string; name: string; colour: string; role: Role }
 export type JobKind = 'cluster' | 'diagram' | 'summary' | 'critique'
@@ -107,7 +110,7 @@ const mentions = z.array(z.string().max(64)).max(20).optional()
 // a style value that is not known is left out, like an unknown field
 const maybe = <T extends z.ZodType>(t: T) => t.optional().catch(undefined)
 const turn = z.number().min(-360).max(360)
-const style = z.object({ shape: maybe(z.enum(SHAPES)), stroke: maybe(z.enum(STROKES)), width: maybe(z.union([z.literal(1), z.literal(2), z.literal(3)])), marker: maybe(z.boolean()), arrow: maybe(z.enum(['end', 'both', 'none'])), route: maybe(z.enum(['elbow', 'straight', 'curve'])), dash: maybe(z.boolean()), bold: maybe(z.boolean()), align: maybe(z.enum(['left', 'center'])), size: maybe(z.number().min(8).max(200)), link: maybe(z.string().max(2000).regex(/^https?:\/\//i)), locked: maybe(z.boolean()) })
+const style = z.object({ shape: maybe(z.enum(SHAPES)), stroke: maybe(z.enum(STROKES)), width: maybe(z.union([z.literal(1), z.literal(2), z.literal(3)])), marker: maybe(z.boolean()), arrow: maybe(z.enum(['end', 'both', 'none'])), route: maybe(z.enum(['elbow', 'straight', 'curve'])), dash: maybe(z.boolean()), bold: maybe(z.boolean()), align: maybe(z.enum(['left', 'center'])), size: maybe(z.number().min(8).max(200)), link: maybe(z.string().max(2000).regex(/^https?:\/\//i)), locked: maybe(z.boolean()), head: maybe(z.boolean()) })
 const pts = z.array(z.number().int().min(0).max(10_000)).min(4).max(LIMITS.points), src = z.string().regex(/^f_[0-9a-f]{32}$/)
 export const http = {
   signup: z.object({ name, email, password: z.string().min(10, 'Use at least 10 characters').max(200) }),
@@ -127,7 +130,7 @@ export const http = {
   vote: z.object({ object_id: z.string().regex(/^[\w-]{1,64}$/), n: z.number().int().min(0).max(20) }),
   access: z.object({ role: given, message: z.string().max(500).optional() }),
   // unknown fields are dropped, sizes default by type: a create never fails on a harmless difference
-  object: z.object({ id: z.string().regex(/^[\w-]{1,64}$/).optional(), type: z.enum(OBJECT_TYPES), x: num, y: num, w: num.optional(), h: num.optional(), text: z.string().max(LIMITS.text).optional(), fill: z.enum(FILLS).optional(), frame: z.string().max(64).nullable().optional(), from: end.optional(), to: end.optional(), style: style.optional(), pts: pts.optional(), src: src.optional(), turn: turn.optional() }),
+  object: z.object({ id: z.string().regex(/^[\w-]{1,64}$/).optional(), type: z.enum(OBJECT_TYPES), x: num, y: num, w: num.optional(), h: num.optional(), text: z.string().max(LIMITS.text).optional(), fill: z.enum(FILLS).optional(), frame: z.string().max(64).nullable().optional(), from: end.optional(), to: end.optional(), style: style.optional(), pts: pts.optional(), src: src.optional(), turn: turn.optional(), /** a table, as rows of text */ cells: z.array(z.array(z.string().max(LIMITS.cell)).min(1).max(LIMITS.cols)).min(1).max(LIMITS.rows).optional() }),
   objectPatch: z.object({ x: num, y: num, w: num, h: num, text: z.string().max(LIMITS.text), fill: z.enum(FILLS), z: z.string().regex(/^[0-9A-Za-z]{1,200}$/), frame: z.string().max(64).nullable(), from: end, to: end, style, turn }).partial(),
   link: z.object({ role: given, expires_at: z.iso.datetime().nullable().optional() }),
   join: z.object({ name: name.optional() }),

@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { Queue } from 'bullmq'
 import { LIMITS, http, newId, type BoardObject, type Job, type Thread } from '@mirro/contracts'
+import { wordsOf } from '@mirro/board'
 import { E, Oops, body, cur, idFor, missing, need, notify, page, paged, peopleOf, signedIn, sql, sub, sync, toBoard, toUser, tooLow, unread, type Board, type C, type Env } from './core.ts'
 
 /* ---------- comments ---------- */
@@ -118,7 +119,7 @@ export const ai = new Hono<Env>()
     if (m.kind === 'cluster') {
       m.object_ids = objects.filter(o => o.type === 'sticky' && o.text.trim() && (!m.object_ids || m.object_ids.includes(o.id))).map(o => o.id)
       if (m.object_ids.length < 3) throw new Oops(400, 'invalid', 'Select at least three notes with text.', { fields: { object_ids: 'Select at least three notes with text.' } })
-    } else if (m.kind !== 'diagram' && !objects.some(o => o.text.trim())) throw new Oops(400, 'invalid', 'There is nothing written on this board yet.')
+    } else if (m.kind !== 'diagram' && !objects.some(o => wordsOf(o).trim())) throw new Oops(400, 'invalid', 'There is nothing written on this board yet.')
     if ((m.object_ids?.length ?? 0) > LIMITS.aiObjects || (m.kind !== 'diagram' && objects.length > LIMITS.aiObjects && !m.object_ids)) throw new Oops(400, 'invalid', 'This is too much at once. Select up to 1,000 objects.')
     const [made] = await sql`insert into ai_job (id, board_id, kind, input, requested_by) values (${id}, ${b.id}, ${m.kind}, ${sql.json(m as any)}, ${u.id}) on conflict do nothing returning id`
     if (!made) throw new Oops(409, 'conflict', 'Another job is running on this board. Wait for it, or cancel it.')

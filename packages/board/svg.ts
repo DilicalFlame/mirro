@@ -1,7 +1,10 @@
 import { PLAIN, SHAPES, STROKES, inkOn, paletteOf, type BoardObject, type Look, type Shape } from '@mirro/contracts'
 import { byZ } from './doc.ts'
+import { RIM, STRIP, siteOf } from './embed.ts'
 import { inkPath, inkPoints, lineWidth, rough, shapePath } from './shapes.ts'
 import { boundsOf, centre, connectorPoints, extent, middle, turnOf, type Box, type Pt } from './geometry.ts'
+
+import { gridOf, headed } from './table.ts'
 
 /* One description of how a board looks, for exports, thumbnails and (through wrap/fit/roundPath) the canvas itself. */
 export type Measure = (text: string, size: number, bold?: boolean) => number
@@ -22,6 +25,10 @@ export function wrap(text: string, width: number, size: number, measure: Measure
   }
   return out
 }
+/** One line of text, cut short to a width. */
+export function shorten(text: string, width: number, size: number, measure: Measure, bold = false) { text = text.split('\n')[0]; if (measure(text, size, bold) <= width) return text; let n = text.length; while (n > 0 && measure(text.slice(0, n) + '…', size, bold) > width) n--; return n ? text.slice(0, n) + '…' : '' }
+/** What a card for a web page says: its name, and where it comes from. */
+export const cardOf = (o: BoardObject) => { const link = o.style?.link ?? '', name = siteOf(link).name; return { title: o.text.trim() || name, from: link.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '') } }
 const STEPS = [24, 20, 18, 16, 14, 12]
 export type Label = { size: number; line: number; bold: boolean; align: 'left' | 'center'; lines: string[]; pad: number; height: number; /** how far below the middle of the shape its text sits */ dy: number }
 /** The room for text in a shape: from each side, of its height, and how far down. */
@@ -68,9 +75,9 @@ export function toSvg(list: BoardObject[], opt: { box?: Box; background?: boolea
   const b0 = opt.box ?? boundsOf(list.map(o => { const e = extent(o, get); return o.type === 'frame' ? { ...e, y: e.y - 30, h: e.h + 30 } : e })) ?? { x: 0, y: 0, w: 400, h: 260 }
   const box = opt.box ? b0 : { x: b0.x - pad, y: b0.y - pad, w: b0.w + 2 * pad, h: b0.h + 2 * pad }, k = opt.scale ?? 1
   const out: string[] = []
-  const say = (o: BoardObject) => {
+  const say = (o: BoardObject, cell = false) => {
     if (opt.text === false || !o.text) return
-    const t = fit(o, measure), top = o.type === 'text' ? o.y + t.pad : o.y + t.dy + (o.h - t.lines.length * t.line) / 2, ink = o.type === 'text' ? P[strokeOf(o)] : inkOn(P[o.fill], P.ink), x = t.align === 'left' ? o.x + t.pad : o.x + o.w / 2
+    const t = fit(o, measure), top = cell ? o.y + (o.h - t.lines.length * t.line) / 2 : o.type === 'text' ? o.y + t.pad : o.y + t.dy + (o.h - t.lines.length * t.line) / 2, ink = o.type === 'text' && !cell ? P[strokeOf(o)] : inkOn(P[o.fill], P.ink), x = t.align === 'left' ? o.x + t.pad : o.x + o.w / 2
     out.push(`<text font-size="${t.size}"${t.bold ? ' font-weight="600"' : ''}${t.align === 'left' ? '' : ' text-anchor="middle"'}${ink === P.ink ? '' : ` fill="${ink}"`}>${t.lines.map((l, i) => `<tspan x="${f(x)}" y="${f(top + i * t.line + t.size * 1.02)}">${esc(l) || ' '}</tspan>`).join('')}</text>`)
   }
   for (const o of [...list].sort((a, b) => Number(b.type === 'frame') - Number(a.type === 'frame') || byZ(a, b))) {
@@ -84,6 +91,14 @@ export function toSvg(list: BoardObject[], opt: { box?: Box; background?: boolea
     else if (o.type === 'rect') { out.push(`<rect ${r} rx="8" fill="${colour(o.fill)}" ${edge}/>`); say(o) }
     else if (o.type === 'ellipse') { out.push(`<ellipse cx="${f(o.x + o.w / 2)}" cy="${f(o.y + o.h / 2)}" rx="${f(o.w / 2)}" ry="${f(o.h / 2)}" fill="${colour(o.fill)}" ${edge}/>`); say(o) }
     else if (o.type === 'text') say(o)
+    else if (o.type === 'table') {
+      const g = gridOf(o), h = (g.ys[1] ?? o.y) - o.y
+      out.push(`<rect ${r} rx="6" fill="${P.white}"/>`); if (headed(o) && h && o.fill !== 'none') out.push(`<path d="M${f(o.x)} ${f(o.y + h)}V${f(o.y + 6)}Q${f(o.x)} ${f(o.y)} ${f(o.x + 6)} ${f(o.y)}H${f(o.x + o.w - 6)}Q${f(o.x + o.w)} ${f(o.y)} ${f(o.x + o.w)} ${f(o.y + 6)}V${f(o.y + h)}Z" fill="${colour(o.fill)}"/>`)
+      out.push(`<path d="${g.xs.slice(1, -1).map(x => `M${f(x)} ${f(o.y)}V${f(o.y + o.h)}`).join('')}${g.ys.slice(1, -1).map(y => `M${f(o.x)} ${f(y)}H${f(o.x + o.w)}`).join('')}" fill="none" stroke="${P.edge}"/><rect ${r} rx="6" fill="none" stroke="${P.edge}" stroke-width="1.5"/>`); g.cells.forEach(row => row.forEach(c => say(c, true)))
+    } else if (o.type === 'embed') {
+      const { title, from } = cardOf(o), room = o.w - 28, h = o.h - STRIP - RIM; out.push(`<rect ${r} rx="8" fill="${P.white}" stroke="${P.edge}" stroke-width="1.5"/>`); if (h > 0) out.push(`<rect x="${f(o.x + RIM)}" y="${f(o.y + STRIP)}" width="${f(o.w - 2 * RIM)}" height="${f(h)}" rx="4" fill="${P.mist}"/>`)
+      if (opt.text !== false) out.push(`<text x="${f(o.x + 14)}" y="${f(o.y + 22)}" font-size="13" font-weight="600">${esc(shorten(title, room, 13, measure, true))}</text>${h > 30 ? `<text x="${f(o.x + o.w / 2)}" y="${f(o.y + STRIP + h / 2 + 4)}" font-size="12" text-anchor="middle" fill="${P.slate}">${esc(shorten(from, room, 12, measure))}</text>` : ''}`)
+    }
     else {
       const pts = connectorPoints(o, get), n = pts.length, tone = P[strokeOf(o, 'slate')], head = (p: Pt, q: Pt) => `<path d="M${arrowHead(p, q, 7 + 2 * lw).map(p => p.map(f).join(' ')).join('L')}Z" fill="${tone}"/>`
       out.push(`<path d="${hand ? rough(pts, o.id, false, o.style?.route === 'curve') : roundPath(pts)}" fill="none" stroke="${tone}" stroke-width="${lw}" stroke-linecap="round"${dash}/>`)

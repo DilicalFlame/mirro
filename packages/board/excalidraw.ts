@@ -1,5 +1,6 @@
 import { FILLS, LIMITS, PALETTE, STROKES } from '@mirro/contracts'
 import type { ObjectJson } from './doc.ts'
+import { address } from './embed.ts'
 import { boundsOf, centre, spin, type Pt } from './geometry.ts'
 import { inkBox } from './shapes.ts'
 
@@ -32,6 +33,7 @@ export function fromExcalidraw(raw: string): { objects: (ObjectJson & { id: stri
     else if (e.type === 'text') { if (!said.has(e.containerId) || said.get(e.containerId) !== e) add({ type: 'text', ...box, ...(turn ? { x: box.x - 6, y: box.y - 4 } : {}), w: box.w + 12, h: box.h + 8, ...lean, text: words(e.originalText ?? e.text), style: { ...style, dash: undefined, width: undefined, size: Math.min(200, Math.max(8, Math.round(n(e.fontSize, 20)))), ...(e.textAlign === 'center' ? { align: 'center' } : { align: 'left' }) } }) }
     else if (e.type === 'frame' || e.type === 'magicframe') add({ type: 'frame', ...box, text: words(e.name) || 'Frame', fill: 'white', style: {} })
     else if (e.type === 'image' && typeof d.files?.[e.fileId]?.dataURL === 'string') { files.set(e.fileId, d.files[e.fileId].dataURL); add({ type: 'image', ...box, ...lean, file: e.fileId, style: {} }) }
+    else if (e.type === 'embeddable' && typeof e.link === 'string' && address(e.link)) add({ type: 'embed', ...box, ...lean, style: { link: address(e.link)! } })
     else if (e.type === 'freedraw' && path.length) drawn(n(e.strokeWidth, 1) >= 4 ? { width: 3 } : n(e.strokeWidth, 1) >= 2 ? { width: 2 } : {})
     else if ((e.type === 'arrow' || e.type === 'line') && path.length > 1) {
       if (e.type === 'line' && path.length > 2) { const all: Pt[] = [path[0]]; for (let i = 1; i < path.length; i++) { const [a, b] = [path[i - 1], path[i]], k = Math.min(50, Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 8))); for (let j = 1; j <= k; j++) all.push([a[0] + ((b[0] - a[0]) * j) / k, a[1] + ((b[1] - a[1]) * j) / k]) } path.splice(0, path.length, ...all); drawn({}); continue } // corners stay corners

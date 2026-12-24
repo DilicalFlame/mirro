@@ -2,6 +2,9 @@ import * as Y from 'yjs'
 import { generateKeyBetween } from 'fractional-indexing'
 import { FILLS, GRIDS, LIMITS, OBJECT_TYPES, PLAIN, THEMES, type Look, type BoardObject, type ObjectType } from '@mirro/contracts'
 
+import { roughly } from './svg.ts'
+import { fitRows, soundTable, tableOf, tableSize } from './table.ts'
+
 /* One Y.Doc per board: `objects` by id, `runs` by run id, `meta`. */
 export const objectsOf = (d: Y.Doc) => d.getMap('objects') as Y.Map<Y.Map<any>>
 export const runsOf = (d: Y.Doc) => d.getMap('runs') as Y.Map<Run>
@@ -19,8 +22,8 @@ export type Changeset = {
 }
 export type Run = { id: string; kind: string; label: string; who: string; name: string; at: string; state: 'applied' | 'undone'; cs?: Changeset; version?: string }
 
-export const SIZE: Record<ObjectType, [number, number]> = { sticky: [160, 160], rect: [160, 90], ellipse: [160, 100], text: [240, 40], connector: [160, 0], frame: [480, 360], draw: [80, 80], image: [320, 240] }
-const FILL: Record<ObjectType, string> = { sticky: 'canary', rect: 'white', ellipse: 'white', text: 'none', connector: 'none', frame: 'white', draw: 'none', image: 'none' }
+export const SIZE: Record<ObjectType, [number, number]> = { sticky: [160, 160], rect: [160, 90], ellipse: [160, 100], text: [240, 40], connector: [160, 0], frame: [480, 360], draw: [80, 80], image: [320, 240], table: [420, 120], embed: [560, 400] }
+const FILL: Record<ObjectType, string> = { sticky: 'canary', rect: 'white', ellipse: 'white', text: 'none', connector: 'none', frame: 'white', draw: 'none', image: 'none', table: 'cobalt-soft', embed: 'white' }
 
 export function toJson(id: string, m: Y.Map<any>): BoardObject {
   const j: any = { id }
@@ -38,6 +41,9 @@ export function valid(o: any): o is BoardObject {
   if (o.type !== 'connector' && (o.w < 8 || o.h < 8)) return false
   if (o.type === 'draw' && !(Array.isArray(o.pts) && o.pts.length >= 4 && o.pts.length <= LIMITS.points && o.pts.length % 2 === 0 && o.pts.every((n: any) => Number.isInteger(n) && n >= 0 && n <= 10_000))) return false
   if (o.type === 'image' && !/^f_[0-9a-f]{32}$/.test(o.src)) return false
+  if (o.type === 'table' && !soundTable(o)) return false
+  // an address that is no web address could run as a script when somebody opens it
+  if (o.style?.link == null ? o.type === 'embed' : typeof o.style.link !== 'string' || !/^https?:\/\//i.test(o.style.link)) return false
   if (o.turn != null && !(Number.isFinite(o.turn) && Math.abs(o.turn) <= 360)) return false
   for (const e of [o.from, o.to]) if (e != null && typeof e.id !== 'string') return false
   return (o.style == null || typeof o.style === 'object') && (o.frame == null || typeof o.frame === 'string')
@@ -62,9 +68,11 @@ function make(j: ObjectJson) {
 }
 /** Fills in what a caller may leave out. */
 export function complete(o: ObjectJson, by: string, z: string): ObjectJson {
-  const type = o.type as ObjectType, [w, h] = SIZE[type], line = type === 'connector'
-  return { type, x: o.x ?? 0, y: o.y ?? 0, w: line ? o.w ?? w : Math.max(8, o.w ?? w), h: line ? o.h ?? h : Math.max(8, o.h ?? h), text: o.text ?? '', fill: o.fill ?? FILL[type], z: o.z ?? z, frame: o.frame, from: o.from, to: o.to, style: o.style, pts: o.pts, src: o.src, turn: o.turn || undefined, created_by: o.created_by ?? by }
+  const type = o.type as ObjectType, table = type === 'table' ? partsOf(o) : null, [w, h] = table ? tableSize(table) : SIZE[type], line = type === 'connector'
+  const whole: ObjectJson = { type, x: o.x ?? 0, y: o.y ?? 0, w: line ? o.w ?? w : Math.max(8, o.w ?? w), h: line ? o.h ?? h : Math.max(8, o.h ?? h), text: o.text ?? '', fill: o.fill ?? FILL[type], z: o.z ?? z, frame: o.frame, from: o.from, to: o.to, style: o.style, pts: o.pts, src: o.src, turn: o.turn || undefined, created_by: o.created_by ?? by, ...table }
+  return table && o.cells ? { ...whole, ...fitRows(whole as BoardObject, roughly) } : whole
 }
+const partsOf = (o: ObjectJson): ObjectJson => (Object.keys(o).some(k => k.startsWith('r:')) ? Object.fromEntries(Object.entries(o).filter(([k]) => /^[rct]:/.test(k))) : tableOf(o.cells ?? [['', '', ''], ['', '', ''], ['', '', '']]))
 export function topZ(d: Y.Doc) { let top: string | null = null; for (const m of objectsOf(d).values()) { const z = m.get('z'); if (typeof z === 'string' && (top === null || z > top)) top = z } return top }
 export const nextZ = (z: string | null) => { try { return generateKeyBetween(z, null) } catch { return generateKeyBetween(null, null) } }
 export function lowZ(list: { z: string }[]) { const z = list.reduce<string | null>((m, o) => (m === null || o.z < m ? o.z : m), null); return generateKeyBetween(null, z) }

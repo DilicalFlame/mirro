@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import * as Y from 'yjs'
 import { FILLS, GRIDS, PALETTE, PLAIN, SHAPES, STROKES, THEMES, contrast, inkOn, paletteOf, type BoardObject, type ThemeId } from '@mirro/contracts'
-import { upright, reboxed, leaning, extent, anchor, apply, applyRun, boundsOf, clusterLayout, combine, complete, connectorPoints, difference, docFrom, flipRun, fromExcalidraw, guess, inkBox, inkPoints, insideOutline, listObjects, lookOf, objectsOf, outline, overlaps, removal, revert, template, toSvg, valid } from '@mirro/board'
+import { address, addLine, cellAt, fitRows, fromSheet, gridOf, moveLine, removeLine, roughly, siteOf, sizeLine, wordsOf, upright, reboxed, leaning, extent, anchor, apply, applyRun, boundsOf, clusterLayout, combine, complete, connectorPoints, difference, docFrom, flipRun, fromExcalidraw, guess, inkBox, inkPoints, insideOutline, listObjects, lookOf, objectsOf, outline, overlaps, removal, revert, template, toSvg, valid } from '@mirro/board'
 
 const sync = (...ds: Y.Doc[]) => { for (let i = 0; i < 2; i++) for (const a of ds) for (const b of ds) if (a !== b) Y.applyUpdate(b, Y.encodeStateAsUpdate(a, Y.encodeStateVector(b))) }
 const get = (d: Y.Doc, id: string) => listObjects(d).find(o => o.id === id)
@@ -146,4 +146,37 @@ test('an Excalidraw file becomes objects of ours, and other files are refused', 
   const fill = (backgroundColor: string) => fromExcalidraw(JSON.stringify({ type: 'excalidraw/clipboard', elements: [{ ...base, id: 'a', type: 'ellipse', backgroundColor }] }))!.objects[0].fill; expect(['#a5d8ff', '#ffec99', '#ffc9c9', '#b2f2bb', '#d0bfff', '#e9ecef', '#fff', 'transparent'].map(fill)).toEqual(['cobalt-soft', 'canary', 'rose', 'mint', 'lilac', 'mist', 'white', 'none'])
   for (const { file, ...o } of r.objects) expect(valid({ ...complete({ ...o, ...(file ? { src: 'f_' + 'a'.repeat(32) } : {}) }, 'me', 'a0'), id: o.id }), o.id).toBe(true)
   for (const bad of ['', '{', '[]', '{"type":"excalidraw"}', '{"type":"other","elements":[]}', 'null']) expect(fromExcalidraw(bad)).toBeNull()
+})
+test('a table: people add rows, fill cells and move columns at the same time, and nothing is lost', () => {
+  const [a, b] = pair(), T = (d: Y.Doc) => get(d, 't')!, say = (d: Y.Doc) => gridOf(T(d)).cells.map(r => r.map(c => c.text)); let k = 0
+  const row = (d: Y.Doc, who: string, at: number) => { const id = 'n' + k++; apply(d, who, { patch: { t: addLine(T(d), 'r', at, id)! } }); return id }
+  apply(a, 'ana', { create: { t: { type: 'table', x: 10, y: 20, cells: [['Task', 'Who'], ['Cache', 'Ana']] } } }); sync(a, b); expect(T(a)).toMatchObject({ w: 280, h: 80, fill: 'cobalt-soft' }); expect(wordsOf(T(b))).toBe('Task\tWho\nCache\tAna')
+  const [x, y] = [row(a, 'ana', 1), row(b, 'ben', 1)], z = row(b, 'ben', 1), typed = apply(b, 'ben', { patch: { t: { [`t:${y}:0`]: 'Deploy', 't:1:1': 'Ben' } } }); apply(a, 'ana', { patch: { t: { [`t:${x}:1`]: 'Tariq' } } })
+  apply(a, 'ana', { patch: { t: moveLine(T(a), 'c', '1', -1)! } }); sync(a, b); expect(say(a)).toEqual(say(b)); expect(gridOf(T(a)).rows.map(r => r.id).sort()).toEqual(['0', '1', x, y, z].sort())
+  expect(say(a)[0]).toEqual(['Who', 'Task']); expect(say(a).at(-1)).toEqual(['Ben', 'Cache']); expect(say(a)).toContainEqual(['Tariq', '']); expect(say(a)).toContainEqual(['', 'Deploy'])
+  // between two rows that were put in the same place, there is still room
+  const mid = row(a, 'ana', 2), at = gridOf(T(a)).rows.findIndex(r => r.id === mid); expect(at).toBeGreaterThan(1); expect(at).toBeLessThan(5)
+  // undo of one cell leaves what others wrote, and a removed row comes back with its words
+  sync(a, b); expect(revert(b, 'ben', typed).kept).toEqual([]); sync(a, b); expect(say(a).flat()).toContain('Ana'); expect(say(a).flat()).toContain('Tariq'); expect(say(a).flat()).not.toContain('Deploy')
+  const was = say(a), gone = apply(a, 'ana', { patch: { t: removeLine(T(a), 'r', x)! } }); expect(say(a).flat()).not.toContain('Tariq'); revert(a, 'ana', gone); expect(say(a)).toEqual(was)
+  // down to nothing together: still a table that can be read and drawn, not one the server throws away
+  const [c, d] = pair(); apply(c, 'c', { create: { t: { type: 'table', x: 0, y: 0, cells: [['a'], ['b']] } } }); sync(c, d); apply(c, 'c', { patch: { t: removeLine(T(c), 'r', '0')! } }); apply(d, 'd', { patch: { t: removeLine(T(d), 'r', '1')! } }); sync(c, d); expect(valid(T(c))).toBe(true); expect(toSvg([T(c)])).toContain('<svg'); expect(cellAt(T(c), [5, 5])).toBeNull()
+})
+test('a table: sizes, cells under a point when turned, and what a spreadsheet copies', () => {
+  const o = (more: object = {}) => ({ ...complete({ type: 'table', x: 100, y: 100, cells: [['a', 'b', 'c'], ['d', 'e', 'f']], ...more }, 'x', 'a0'), id: 't' }) as BoardObject, t = o(), wide = { ...t, ...sizeLine(t, 'c', '0', 240) } as BoardObject
+  expect(gridOf(t).xs).toEqual([100, 240, 380, 520]); expect(gridOf(wide).xs.map(Math.round)).toEqual([100, 340, 480, 620]); expect(wide.w).toBe(520)
+  for (const turn of [0, 90, 217]) { const q = o({ turn }), g = gridOf(q); expect(cellAt(q, leaning(q, [g.xs[1] + 9, g.ys[1] + 9]))).toEqual({ r: '1', c: '1' }); const big = { ...q, ...sizeLine(q, 'c', '2', 400) } as BoardObject, near = leaning(big, [big.x, big.y]); leaning(q, [q.x, q.y]).forEach((n, i) => expect(near[i]).toBeCloseTo(n)) }
+  const long = { ...t, 't:1:1': 'word '.repeat(60) } as BoardObject, tall = { ...long, ...fitRows(long, roughly) } as BoardObject; expect(tall.h).toBeGreaterThan(200); expect(gridOf(tall).ys[1]).toBeCloseTo(140); expect(fitRows(tall, roughly)).toEqual({})
+  expect(fromSheet('a\tb\r\n"two\nlines"\t"say ""hi"""\r\n')).toEqual([['a', 'b'], ['two\nlines', 'say "hi"']]); expect(fromSheet('if (x) {\n\ty()\n}')).toBeNull(); expect(fromSheet('\tone\n\ttwo')).toBeNull()
+  const odd = o({ cells: [['a\tb', 'x\ny'], ['"', '']] }); expect(fromSheet(wordsOf(odd))).toEqual([['a\tb', 'x\ny'], ['"', '']])
+  expect(valid({ ...t, 'r:9': { z: 'a5', s: -1 } })).toBe(false); expect(valid({ ...t, 'c:9': 'no' })).toBe(false); expect(valid({ ...t, 't:0:0': 'x'.repeat(1001) })).toBe(false)
+  expect(toSvg([o({ cells: [['<b>', '&']] })])).toContain('&lt;b&gt;')
+})
+test('web pages: the address to show, and none that could run a script', () => {
+  const at = (u: string) => siteOf(u, 'https://mirro.example').src
+  expect(at('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s')).toBe('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?start=42'); expect(at('https://youtu.be/dQw4w9WgXcQ')).toBe('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ'); expect(at('https://vimeo.com/76979871')).toBe('https://player.vimeo.com/video/76979871')
+  expect(at('https://docs.google.com/spreadsheets/d/abc123/edit#gid=0')).toBe('https://docs.google.com/spreadsheets/d/abc123/preview'); expect(at('https://open.spotify.com/intl-de/track/abc')).toBe('https://open.spotify.com/embed/track/abc'); expect(at('https://www.figma.com/design/KEY/Name?node-id=1-2')).toBe('https://embed.figma.com/design/KEY/Name?node-id=1-2&embed-host=mirro')
+  expect(at('https://example.com/a')).toBe('https://example.com/a'); expect(at('http://example.com/')).toBeNull(); expect(at('https://mirro.example/b/x')).toBeNull(); expect(at('https://youtube.com.evil.test/watch?v=dQw4w9WgXcQ')).toBe('https://youtube.com.evil.test/watch?v=dQw4w9WgXcQ')
+  expect(address('example.com/x')).toBe('https://example.com/x'); for (const bad of ['', 'two words', 'javascript:alert(1)', 'data:text/html,x', 'https://user@bank.test', 'hello']) expect(address(bad), bad).toBeNull()
+  const e = (link?: string, type = 'embed') => valid({ ...complete({ type: type as any, x: 0, y: 0, style: link ? { link } : undefined }, 'x', 'a0'), id: 'e' }); expect(e('https://example.com')).toBe(true); expect(e()).toBe(false); expect(e('javascript:alert(1)')).toBe(false); expect(e('javascript:alert(1)', 'sticky')).toBe(false); expect(e(undefined, 'sticky')).toBe(true)
 })

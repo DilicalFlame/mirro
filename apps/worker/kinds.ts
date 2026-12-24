@@ -1,5 +1,5 @@
 import ELK, { type ElkNode } from 'elkjs/lib/elk.bundled.js'
-import { boundsOf, clusterLayout, extent, fit, freeSpot, overlaps, roughly, type Box, type ObjectJson, type Ops } from '@mirro/board'
+import { boundsOf, clusterLayout, extent, fit, freeSpot, overlaps, roughly, wordsOf, type Box, type ObjectJson, type Ops } from '@mirro/board'
 import { newId, z, type BoardObject } from '@mirro/contracts'
 import { ask, type Usage } from './ask.ts'
 
@@ -145,7 +145,7 @@ async function tidy(c: Ctx): Promise<Outcome> {
 /* ---------- summary and critique read the same input ---------- */
 function reading(c: Ctx) {
   const picked = c.input.object_ids?.length ? new Set<string>(c.input.object_ids) : null, list = c.objects.filter(o => !picked || picked.has(o.id) || (o.frame && picked.has(o.frame))), at = new Map(c.objects.map(o => [o.id, o])), alias = new Map<string, string>(), of = new Map<string, string>(); let chars = 0
-  const items = list.filter(o => o.type !== 'connector' && o.type !== 'frame' && o.text.trim()).slice(0, 1000).flatMap(o => { const text = cut(o.text, 600); if ((chars += text.length) > 60_000) return []; const id = 'n' + (alias.size + 1); alias.set(id, o.id); of.set(o.id, id); return [{ id, kind: o.type, frame: o.frame ? at.get(o.frame)?.text || null : null, text }] })
+  const items = list.filter(o => o.type !== 'connector' && o.type !== 'frame' && wordsOf(o).trim()).slice(0, 1000).flatMap(o => { const text = cut(wordsOf(o), o.type === 'table' ? 3000 : 600); if ((chars += text.length) > 60_000) return []; const id = 'n' + (alias.size + 1); alias.set(id, o.id); of.set(o.id, id); return [{ id, kind: o.type, frame: o.frame ? at.get(o.frame)?.text || null : null, text }] })
   const lines = list.filter(o => o.type === 'connector' && o.from && o.to).slice(0, 500).map(o => `${at.get(o.from!.id)?.text ?? '?'} to ${at.get(o.to!.id)?.text ?? '?'}${o.text ? ` (${o.text})` : ''}`)
   const comments = c.threads.slice(0, 100).map(t => ({ about: t.object_id ? of.get(t.object_id) ?? null : null, text: cut(t.text, 600) }))
   return { alias, input: { items, connections: lines, comments } }

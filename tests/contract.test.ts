@@ -230,6 +230,13 @@ test('an object keeps its angle, and an impossible one is refused', async () => 
   const s = await evalSession(), O = `/api/boards/${s.board_id}/objects`, o = (await call(s.owner_token, 'POST', O, { ...sticky(), turn: 30 })).body, set = (turn: unknown) => call(s.owner_token, 'PATCH', `${O}/${o.id}`, { turn }); expect(o.turn).toBe(30)
   expect((await set(-45)).body.turn).toBe(-45); for (const bad of [400, 'left', null]) expect((await set(bad)).status).toBe(400)
 })
+test('a table is made from rows of text, a web page from its address, and wrong ones are refused', async () => {
+  const s = await evalSession(), O = `/api/boards/${s.board_id}/objects`, make = (o: object) => call(s.editor_token, 'POST', O, { x: 0, y: 0, ...o })
+  const t = await make({ type: 'table', cells: [['Task', 'Who'], ['Cache', 'Ana']] }); expect(t.status).toBe(201); expect(t.body).toMatchObject({ w: 280, h: 80, 't:1:1': 'Ana' }); expect((await make({ type: 'table' })).body).toMatchObject({ w: 420, h: 120 })
+  expect((await call(s.editor_token, 'PATCH', `${O}/${t.body.id}`, { w: 500, fill: 'mint' })).body).toMatchObject({ w: 500, 't:0:0': 'Task' })
+  expect((await make({ type: 'embed', style: { link: 'https://example.com' } })).status).toBe(201)
+  for (const bad of [{ type: 'embed' }, { type: 'embed', style: { link: 'javascript:alert(1)' } }, { type: 'table', cells: [] }, { type: 'table', cells: [['x'.repeat(1001)]] }, { type: 'table', cells: Array(101).fill(['a']) }]) expect((await make(bad)).status, JSON.stringify(bad).slice(0, 80)).toBe(400)
+})
 test('voting: secret until it ends, counted by the server, and open to commenters', async () => {
   const s = await evalSession(), V = `/api/boards/${s.board_id}/votes`, put = (t: string, id: string, object_id: string, n: number) => call(t, 'PUT', `${V}/${id}`, { object_id, n })
   expect((await call(s.commenter_token, 'POST', V, { each: 3 })).status).toBe(403); const started = await call(s.editor_token, 'POST', V, { each: 3 }), id = started.body.round.id; expect(started.status).toBe(201); expect((await call(s.owner_token, 'POST', V, { each: 1 })).status).toBe(409)
