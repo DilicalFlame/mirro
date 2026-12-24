@@ -23,6 +23,7 @@
   const close = () => { links = null; router.set({ invite: null }, true) }
 </script>
 <svelte:head><title>Members · {w.name} · Mirro</title></svelte:head>
+<div class="pg">
 <header class="between top"><div><h1>Members</h1><p class="dim small">{#if items}{plural(items.length, 'person', 'people')}{invites.length ? ` and ${plural(invites.length, 'pending invite')}` : ''}{:else}&nbsp;{/if}</p></div>{#if own}<button class="btn primary" onclick={() => router.set({ invite: '1' })}><Icon name="users" size={16} />Invite</button>{/if}</header>
 <div class="card tb"><table><thead><tr><th>Name</th><th>Role</th><th>Last active</th><th><span class="sr">Actions</span></th></tr></thead><tbody>
   {#each items ?? [] as m (m.user.id)}<tr><td><div class="row" style="gap:11px"><Avatar name={m.user.name} colour={m.user.colour} size={30} /><span><b class="b">{m.user.name}{m.user.id === me ? ' (you)' : ''}</b><br /><span class="small dim">{m.user.email}</span></span></div></td><td><RoleMenu value={m.role} label="Role of {m.user.name}" disabled={!own} onpick={r => change(m, r)} /></td><td class="dim">{active(m.last_active_at)}</td>
@@ -30,7 +31,7 @@
   {#each invites as i (i.id)}<tr><td><div class="row" style="gap:11px"><span class="ml"><Icon name={i.email ? 'mail' : 'link'} size={16} /></span><span><b class="b">{i.email ?? 'Invite link'}</b><br /><span class="small dim">{i.email ? 'Invited' : 'Works for anyone who has it'}, ends {new Date(i.expires_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}</span></span></div></td><td style="text-transform:capitalize;padding-left:24px">{i.role}</td><td><span class="tag y">Pending</span></td>
     <td><Menu label="More for {i.email ?? 'invite link'}" right>{#snippet trigger()}<Icon name="more" />{/snippet}{#snippet children(close)}<button role="menuitem" onclick={() => { close(); void again(i) }}><Icon name="copy" />Copy link</button><button role="menuitem" class="bad" onclick={() => { close(); void run(() => api('DELETE', '/invites/' + i.id), 'The invite was cancelled') }}><Icon name="close" />Cancel invite</button>{/snippet}</Menu></td></tr>{/each}
   {#if !items}{#each Array(3)}<tr><td colspan="4"><div class="skel" style="height:32px"></div></td></tr>{/each}{/if}
-</tbody></table></div>
+</tbody></table></div></div>
 {#if router.q('invite') && own}<Dialog title="Invite to {w.name}" onclose={close}>
   {#if links}<p class="dim" style="margin-bottom:14px">{links.length ? 'People with an account were notified. Mirro does not send email, so copy the links for the others now.' : 'Everyone on that list is already a member.'}</p><ul>{#each links as l}<li class="between"><span class="cut">{l.email}</span><button class="btn" onclick={() => copyText(l.url, `Link for ${l.email} copied`)}><Icon name="copy" size={15} />Copy link</button></li>{/each}</ul><footer><button class="btn primary" onclick={close}>Done</button></footer>
   {:else}<div class="field"><span class="label">Email addresses</span><Emails bind:this={box} bind:list={emails} {here} /></div><div class="field"><span class="label">Role</span><div class="in" style="display:inline-block;width:auto;padding:1px 4px"><RoleMenu value={role} roles={['editor', 'commenter', 'viewer']} onpick={r => (role = r!)} /></div></div>
