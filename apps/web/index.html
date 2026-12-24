@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Mirro</title><link rel="icon" href="/logo.svg" type="image/svg+xml" /><link rel="apple-touch-icon" href="/icon-192.png" /><meta name="theme-color" content="#ffffff" />
+  <script>
+    // Before the main bundle arrives: keep an evaluation token for this tab only, and ask for the board at once.
+    ;(() => {
+      const u = new URL(location.href), t = u.searchParams.get('token'), m = /^\/b\/([\w-]+)/.exec(u.pathname)
+      performance.mark('mirro:start')
+      if (t && m) { sessionStorage.setItem('mirro_token', t); u.searchParams.delete('token'); history.replaceState(null, '', u) }
+      if (!m || !navigator.onLine) return
+      const k = sessionStorage.getItem('mirro_token'), h = k ? { authorization: 'Bearer ' + k } : {}
+      window.__early = { id: m[1], board: fetch('/api/boards/' + m[1], { headers: h }), ticket: fetch('/api/boards/' + m[1] + '/ticket', { method: 'POST', headers: h }), me: fetch('/api/me', { headers: h }) }
+      for (const p of Object.values(window.__early)) p.catch?.(() => {})
+    })()
+  </script>
+</head>
+<body><div id="app"></div><script type="module" src="/src/main.ts"></script></body>
+</html>
