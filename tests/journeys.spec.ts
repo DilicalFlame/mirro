@@ -209,6 +209,24 @@ test('Web pages: a site that refuses to be shown is a card that says so and open
   await v.keyboard.press('Shift+1'); const [tab] = await Promise.all([v.context().waitForEvent('page'), v.getByRole('button', { name: 'Open refuses.test in a new tab' }).click()]); await expect(tab).toHaveURL('https://refuses.test/'); await expect(v.locator('iframe')).toHaveCount(0)
 })
 
+test('Voice: spoken words become notes from the microphone that is shown, on the device, and silence is explained', async ({ browser }) => {
+  const s = await session(), a = await open(browser, s, 'owner'), v = (p: Page) => p.getByRole('region', { name: 'Voice' })
+  await a.evaluate(() => {
+    const w = window as any; w.quiet = false; w.has = 'downloadable'; w.recs = []
+    navigator.mediaDevices.getUserMedia = async () => { const c = new AudioContext(), d = c.createMediaStreamDestination(); if (!w.quiet) { const o = c.createOscillator(); o.connect(d); o.start() } return (w.stream = d.stream) }
+    w.SpeechRecognition = w.webkitSpeechRecognition = class { track: any; onend: any; static available = async () => w.has; static install = async () => { await new Promise(r => setTimeout(r, 1500)); return w.has !== 'fails' && ((w.has = 'available'), true) }; start(t: any) { this.track = t; w.recs.push(this) } stop() { setTimeout(() => this.onend?.(), 50) } abort() {} } as any
+    w.say = (t: string, isFinal: boolean) => w.recs.at(-1).onresult({ resultIndex: 0, results: [Object.assign([{ transcript: t }], { isFinal })] })
+  })
+  await a.getByRole('button', { name: 'Voice', exact: true }).click(); await expect(v(a)).toContainText('recognised on this device'); await v(a).getByRole('button', { name: 'Start' }).click(); await expect(v(a)).toContainText('Getting'); await expect(v(a)).toContainText('Listening')
+  expect(await a.evaluate(() => { const w = window as any, r = w.recs.at(-1); return [r.processLocally, r.track === w.stream.getAudioTracks()[0]] })).toEqual([true, true])
+  const texts = async () => (await objects(s)).map(o => o.text).sort(); await a.evaluate(() => (window as any).say('buy more', false)); await expect(v(a)).toContainText('buy more'); await a.evaluate(() => (window as any).say('buy more apples', true)); await soon(texts).toEqual(['Buy more apples'])
+  await a.evaluate(() => { const w = window as any; w.recs.at(-1).onend() }); expect(await a.evaluate(() => (window as any).recs.length)).toBe(2) // it goes on after a silence
+  await a.evaluate(() => (window as any).say('call the baker', false)); await v(a).getByRole('button', { name: 'Stop' }).click(); await expect(v(a)).toHaveCount(0); await soon(texts).toEqual(['Buy more apples', 'Call the baker']); await expect(a.getByText('Added 2 notes')).toBeVisible(); expect(await a.evaluate(() => (window as any).stream.getAudioTracks()[0].readyState)).toBe('ended')
+  await a.evaluate(() => ((window as any).quiet = true)); await a.getByRole('button', { name: 'Voice', exact: true }).click(); await expect(v(a).getByRole('alert')).toContainText('No sound comes from', { timeout: 8000 }); await a.keyboard.press('Escape'); await expect(v(a)).toHaveCount(0)
+  // when the device cannot do it, nothing goes to an online service before somebody agrees to that
+  await a.evaluate(() => ((window as any).has = 'unavailable')); const before = await a.evaluate(() => (window as any).recs.length); await a.getByRole('button', { name: 'Voice', exact: true }).click(); await expect(v(a)).toContainText('may send what you say'); expect(await a.evaluate(() => (window as any).recs.length)).toBe(before)
+})
+
 test('Reactions: a viewer can stamp, point and talk without changing the board, and nonsense from a browser is ignored', async ({ browser }) => {
   const s = await session(), [a, v] = await Promise.all([open(browser, s, 'owner'), open(browser, s, 'viewer')]), wrong: string[] = []; a.on('pageerror', e => wrong.push(e.message))
   await v.keyboard.press('e'); await v.mouse.click(600, 300); await v.keyboard.press('l'); await drag(v, { x: 600, y: 400 }, 100, 20); await v.keyboard.press('/'); await v.keyboard.type('Why this one?'); await expect(v.getByLabel('Say something beside your cursor')).toHaveValue('Why this one?'); await v.keyboard.press('Escape'); expect(await objects(s)).toEqual([])
