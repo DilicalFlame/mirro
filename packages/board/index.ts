@@ -1,4 +1,5 @@
 export * from './doc.ts'
+export { fromExcalidraw } from './excalidraw.ts'
 export * from './geometry.ts'
 export * from './layout.ts'
 export { LINE, MARKER, PEN, guess, inkBox, inkPath, inkPoints, lineWidth, outline, rough, shapeOf, shapePath, within as insideOutline } from './shapes.ts'
