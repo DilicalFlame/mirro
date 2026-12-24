@@ -6,6 +6,7 @@
   <script>
     // Before the main bundle arrives: keep an evaluation token for this tab only, and ask for the board at once.
     ;(() => {
+      const l = localStorage.getItem('mirro-tone'); document.documentElement.dataset.tone = l === 'dark' || (l !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light'
       const u = new URL(location.href), t = u.searchParams.get('token'), m = /^\/b\/([\w-]+)/.exec(u.pathname)
       performance.mark('mirro:start')
       if (t && m) { sessionStorage.setItem('mirro_token', t); u.searchParams.delete('token'); history.replaceState(null, '', u) }

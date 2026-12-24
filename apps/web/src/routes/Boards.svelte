@@ -2,7 +2,7 @@
   import { TEMPLATES, type Template } from '@mirro/board'
   import { can, type Role } from '@mirro/contracts'
   import { api } from '../lib/api.ts'
-  import { ago, kept, localKey, plural, router, toasts, who } from '../lib/app.svelte.ts'
+  import { ago, kept, localKey, plural, router, toasts, tone, who } from '../lib/app.svelte.ts'
   import Avatar from '../ui/Avatar.svelte'
   import Dialog from '../ui/Dialog.svelte'
   import Icon from '../ui/Icon.svelte'
@@ -45,7 +45,7 @@
   {#if !list}<div class="grid" aria-busy="true" aria-label="Loading boards">{#each Array(6)}<div class="skel" style="height:204px"></div>{/each}</div>
   {:else if list.length}<div class="grid">
     {#each shown! as b (b.id)}<article class="card bd" class:away={who.offline && !(localKey(who.me!.user.id, b.id) in local)}>
-      <a class="th" href="/b/{b.id}" aria-label={b.title} tabindex="-1">{#if b.thumb_url}<img src={b.thumb_url} alt="" loading="lazy" />{/if}</a>
+      <a class="th" href="/b/{b.id}" aria-label={b.title} tabindex="-1">{#if b.thumb_url}<img src={b.thumb_url + (tone.dark ? '&dark=1' : '')} alt="" loading="lazy" />{/if}</a>
       <div class="ft"><div class="grow"><a class="b cut nm" href="/b/{b.id}">{b.title}</a><p class="small dim">Edited {ago(b.updated_at)}</p></div>
         {#if b.online.length}<span class="on" title="{b.online.map(p => p.name).join(', ')} here now">{#each b.online.slice(0, 3) as p (p.id)}<Avatar name={p.name} colour={p.colour} size={24} />{/each}{#if b.online.length > 3}<i class="small">+{b.online.length - 3}</i>{/if}</span>{/if}
         {#if b.starred}<span class="st" title="Starred"><Icon name="star" size={15} fill /></span>{/if}
@@ -69,7 +69,7 @@
 {#if wipe}<Dialog title="Delete {wipe.title} for good?" onclose={() => (wipe = null)}><p>The board, its comments and its history are removed for everyone. It cannot be undone.</p><footer><button class="btn" data-focus onclick={() => (wipe = null)}>Cancel</button><button class="btn bad" onclick={() => { const b = wipe!; wipe = null; void run(() => api('DELETE', '/boards/' + b.id), `${b.title} was deleted`) }}>Delete board</button></footer></Dialog>{/if}
 <style>
   .top{margin-bottom:18px;flex-wrap:wrap}.sb{display:flex;align-items:center;gap:8px;width:230px;min-height:32px;padding:0 8px 0 10px}.sb input{border:0;outline:0;background:none;width:100%}.sb input::-webkit-search-cancel-button{display:none}.bar{margin-bottom:14px}
-  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(236px,1fr));gap:16px}.bd{transition:border-color .12s}.bd:hover{border-color:var(--muted)}.th{display:block;height:132px;background:var(--canvas);border-radius:7px 7px 0 0;overflow:hidden}.th img{width:100%;height:100%;object-fit:contain;padding:10px}.ft{display:flex;align-items:center;gap:6px;padding:11px 8px 11px 14px}.nm{display:block}.on{display:flex;align-items:center}.on :global(.av+.av){margin-left:-7px;box-shadow:0 0 0 2px #fff}.on i{font-style:normal;margin-left:3px}.st{color:var(--canary-ink)}.away{opacity:.45;pointer-events:none}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(236px,1fr));gap:16px}.bd{transition:border-color .12s}.bd:hover{border-color:var(--muted)}.th{display:block;height:132px;background:var(--canvas);border-radius:7px 7px 0 0;overflow:hidden}.th img{width:100%;height:100%;object-fit:contain;padding:10px}.ft{display:flex;align-items:center;gap:6px;padding:11px 8px 11px 14px}.nm{display:block}.on{display:flex;align-items:center}.on :global(.av+.av){margin-left:-7px;box-shadow:0 0 0 2px var(--surface)}.on i{font-style:normal;margin-left:3px}.st{color:var(--canary-ink)}.away{opacity:.45;pointer-events:none}
   .tpl{display:grid;place-content:center;justify-items:center;gap:6px;min-height:196px;border:1px dashed var(--edge);border-radius:8px;color:var(--cobalt);text-align:center}.tpl:hover{border-color:var(--cobalt);background:var(--cobalt-soft)}
   .first{max-width:880px;margin:7vh auto 0;text-align:center}.four{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;margin-top:24px;text-align:left}.four button:hover{border-color:var(--cobalt)}.tx{display:block;padding:11px 14px 14px;min-height:66px}.pl{display:grid;place-items:center;height:92px;color:var(--cobalt);background:var(--canvas);border-radius:7px 7px 0 0}.none{text-align:center;margin-top:12vh}
   .tb{overflow-x:auto}table{width:100%;border-collapse:collapse;min-width:520px}th{text-align:left;font-weight:400;color:var(--slate);font-size:12.5px}th,td{padding:11px 18px;border-bottom:1px solid var(--line)}tr:last-child td{border:0}

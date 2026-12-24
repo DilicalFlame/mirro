@@ -55,6 +55,19 @@ class Who {
 }
 export const who = new Who()
 
+/* ---------- light or dark: a choice of each person on each device, unless the open board has a look of its own ---------- */
+const night = matchMedia('(prefers-color-scheme: dark)')
+class Tone {
+  pick = $state<'auto' | 'light' | 'dark'>((localStorage.getItem('mirro-tone') as any) ?? 'auto')
+  board = $state<boolean | null>(null)
+  #auto = $state(night.matches)
+  constructor() { night.addEventListener('change', e => { this.#auto = e.matches }); $effect.root(() => { $effect(() => { document.documentElement.dataset.tone = this.dark ? 'dark' : 'light'; document.querySelector('meta[name=theme-color]')?.setAttribute('content', this.dark ? '#1D222B' : '#ffffff') }) }) }
+  get mine() { return this.pick === 'auto' ? this.#auto : this.pick === 'dark' }
+  get dark() { return this.board ?? this.mine }
+  set(p: 'auto' | 'light' | 'dark') { this.pick = p; localStorage.setItem('mirro-tone', p) }
+}
+export const tone = new Tone()
+
 /* ---------- copies of boards kept on this device ---------- */
 export const localKey = (user: string, board: string) => `${user}:${board}`
 export const kept = (): Record<string, number> => JSON.parse(localStorage.getItem('mirro:kept') ?? '{}')

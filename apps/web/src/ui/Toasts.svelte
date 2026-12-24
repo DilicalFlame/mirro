@@ -14,8 +14,8 @@
 </div>
 <style>
   .toasts{position:fixed;inset:auto auto 24px 50%;margin:0;padding:0;border:0;background:none;overflow:visible;transform:translateX(-50%);gap:8px;width:max-content;max-width:min(520px,calc(100vw - 24px));pointer-events:none}.toasts:popover-open{display:grid}:global(body:has(dialog[open])) .toasts{inset:16px auto auto 50%}
-  .t{display:flex;align-items:center;gap:12px;padding:10px 10px 10px 16px;border-radius:8px;background:var(--ink);color:#fff;box-shadow:var(--float);pointer-events:auto;animation:in .18s ease-out}
-  b{font-weight:500}p{font-size:12.5px;opacity:.8;margin-top:1px;overflow-wrap:anywhere}.light{background:#fff;color:var(--ink);border:1px solid var(--line)}.light b{font-weight:600}.bad{background:#fff;color:var(--ink);border:1px solid var(--bad)}.bad :global(svg:first-child){color:var(--bad)}
+  .t{display:flex;align-items:center;gap:12px;padding:10px 10px 10px 16px;border-radius:8px;background:var(--ink);color:var(--on);box-shadow:var(--float);pointer-events:auto;animation:in .18s ease-out}
+  b{font-weight:500}p{font-size:12.5px;opacity:.8;margin-top:1px;overflow-wrap:anywhere}.light{background:var(--surface);color:var(--ink);border:1px solid var(--line)}.light b{font-weight:600}.bad{background:var(--surface);color:var(--ink);border:1px solid var(--bad)}.bad :global(svg:first-child){color:var(--bad)}
   .a{font-weight:600;padding:5px 8px;border-radius:5px;white-space:nowrap}.a:hover{background:rgba(128,140,170,.25)}.light .a,.bad .a{color:var(--cobalt)}.x{opacity:.6;padding:6px}.x:hover{opacity:1}
   @keyframes in{from{opacity:0;transform:translateY(8px)}}
 </style>
