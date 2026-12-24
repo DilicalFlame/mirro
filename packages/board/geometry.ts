@@ -24,6 +24,20 @@ export const boundsOf = (list: Box[]): Box | null => {
   for (const o of list) { x = Math.min(x, o.x, o.x + o.w); y = Math.min(y, o.y, o.y + o.h); r = Math.max(r, o.x, o.x + o.w); b = Math.max(b, o.y, o.y + o.h) }
   return { x, y, w: r - x, h: b - y }
 }
+/** The list as in a mirror: across (x) or down (y), about the middle of the whole. Words stay readable; drawings and pictures are mirrored themselves. */
+export function mirrored(list: BoardObject[], k: 'x' | 'y', get: Get): Patch {
+  const b = boundsOf(list.map(o => extent(o, get))), out: Patch = {}; if (!b) return out
+  const s = k === 'x' ? 'w' : 'h', sum = 2 * b[k] + b[s], swap = k === 'x' ? { e: 'w', w: 'e' } : { n: 's', s: 'n' }, end = (e?: End) => (e?.side && e.side in swap ? { ...e, side: (swap as any)[e.side] as Side } : e)
+  for (const o of list) {
+    const n: Record<string, any> = { [k]: Math.round(o.type === 'connector' ? sum - o[k] : sum - o[k] - o[s]) }
+    if (o.type === 'connector') { n[s] = -o[s]; if (o.from) n.from = end(o.from); if (o.to) n.to = end(o.to) }
+    if (o.type === 'draw') n.pts = o.pts!.map((v, i) => (i % 2 === (k === 'x' ? 0 : 1) ? 10_000 - v : v))
+    if (o.type === 'image') { const had = o.style?.flip ?? '', now = (['x', 'y'] as const).filter(a => had.includes(a) !== (a === k)).join('') as 'x' | 'y' | 'xy' | '', { flip, ...rest } = o.style ?? {}; n.style = now ? { ...rest, flip: now } : rest }
+    if (turnOf(o)) n.turn = -turnOf(o)
+    out[o.id] = n
+  }
+  return out
+}
 export const overlaps = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 export const inside = (a: Box, b: Box) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h
 export const centre = (o: Box): Pt => [o.x + o.w / 2, o.y + o.h / 2]
