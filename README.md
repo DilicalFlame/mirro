@@ -124,8 +124,11 @@ To see live editing, log in as Ana and as Ben in two different browsers and open
 | Check | Result |
 |---|---|
 | Six editors and the REST API writing at once, one editor going offline and back | 600 of 600 objects, the same for all seven clients |
-| 300 creates at once, then 600 patches at once | 1.5 s and 2.1 s, no lost edits |
+| 300 creates at once, then 600 patches at once | 1.5 s and 2.4 s, no lost edits |
 | An edit or a cursor reaching the others | 0.1 to 0.2 s |
+| REST writes, 20 at a time | median 0.14 s, 95% within 0.2 s |
+| Board with 2,000 objects, first paint | 1.7 s |
+| Reconnecting when a function ends after five minutes | 1 s, no lost edits |
 
 <details>
 <summary><b>Everything you can do on a board</b></summary>
