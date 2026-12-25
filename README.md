@@ -103,7 +103,7 @@ To see live editing, log in as Ana and as Ben in two different browsers and open
 | **Bonus** | "Critique my design", which leaves comments | 🟡 | `apps/worker/kinds.ts` |
 | **Bonus** | Realtime across two server instances with Redis | ✅ | `compose.yml` |
 
-✅ built and covered by automated tests. 🟡 built, and tested from start to finish with fixed answers; the run against the live model is still to be recorded here. The voice test uses simulated speech.
+✅ built and covered by automated tests. 🟡 built, tested from start to finish with fixed answers, and its answers checked on GPT-OSS 120B at Groq; the run of both together on the live site is still to be recorded here. The voice test uses simulated speech.
 
 **Measured** on 26 December 2026, on one Windows PC running the production containers:
 
@@ -171,7 +171,7 @@ The diagram, the data model and the trade-offs are in [**ARCHITECTURE.md**](ARCH
 
 ## Tests
 
-With `pnpm dev` running (add `AI_FAKE=1`), or against any deployment by setting `BASE`:
+With `pnpm dev` running (add `AI_FAKE=1`), or against any deployment by setting `BASE`. Two of the browser tests, for offline work and for copies of web pages, need the built application: use `BASE=http://localhost` with the containers.
 
 ```sh
 pnpm check          # types
@@ -230,6 +230,7 @@ What differs from the containers: shared real web pages are not offered, since t
 
 ## Known limits
 
+- On Groq's free plan the facilitator gets 8,000 tokens a minute and 100 requests a day for each of its two models. A job waits up to 90 seconds for its turn, then says that the limit is reached.
 - With Docker Compose, one server is one point of failure. Postgres and Redis run once.
 - 10,000 objects and 100 people per board are enforced limits; tests go up to 2,000 objects and seven clients.
 - There is no email. Invitations are links to copy, and there is no password reset by mail. Addresses are not verified either: inviting an email lets in whoever signed up with it.
