@@ -20,7 +20,7 @@ cpSync(argon, join(fn, 'node_modules/@node-rs/argon2'), { recursive: true, deref
 const native = `argon2-${process.platform}-${process.arch}${process.platform === 'linux' ? '-gnu' : process.platform === 'win32' ? '-msvc' : ''}`
 cpSync(dirname(realpathSync(createRequire(join(argon, 'package.json')).resolve(`@node-rs/${native}`))), join(fn, 'node_modules/@node-rs', native), { recursive: true, dereference: true })
 writeFileSync(join(fn, 'package.json'), '{"type":"module"}')
-writeFileSync(join(fn, '.vc-config.json'), JSON.stringify({ handler: 'index.mjs', runtime: 'nodejs24.x', launcherType: 'Nodejs', shouldAddHelpers: false, supportsResponseStreaming: true, maxDuration: 300 }))
+writeFileSync(join(fn, '.vc-config.json'), JSON.stringify({ handler: 'index.mjs', runtime: 'nodejs24.x', launcherType: 'Nodejs', shouldAddHelpers: false, supportsResponseStreaming: true, maxDuration: 300, regions: ['sin1'] }))
 
 const headers = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', 'Content-Security-Policy': "frame-ancestors 'none'; object-src 'none'; frame-src https:; base-uri 'self' https:", 'Permissions-Policy': 'microphone=(self), camera=(), geolocation=()' }
 writeFileSync(join(out, 'config.json'), JSON.stringify({ version: 3, routes: [
@@ -29,5 +29,6 @@ writeFileSync(join(out, 'config.json'), JSON.stringify({ version: 3, routes: [
   { src: '^/$', dest: '/landing.html' },
   { src: '^/assets/.*', headers: { 'Cache-Control': 'public, max-age=31536000, immutable' }, continue: true },
   { handle: 'filesystem' },
+  { src: '^/assets/.*', status: 404, headers: { 'Cache-Control': 'no-store' } },
   { src: '/.*', dest: '/index.html' },
 ] }, null, 1))
