@@ -59,7 +59,7 @@ const inks = new Map<string, string>()
 export function inkOn(bg: string | undefined, ink: string) { if (!bg) return ink; const k = bg + ink; let c = inks.get(k); if (!c) inks.set(k, (c = contrast(bg, ink) >= 4.5 ? ink : contrast(bg, '#171A21') >= contrast(bg, '#FFFFFF') ? '#171A21' : '#FFFFFF')); return c }
 
 /* ---------- limits ---------- */
-export const LIMITS = { objects: 10_000, message: 2 * 1024 * 1024, coord: 1e7, text: 5000, people: 100, perSecond: 60, burst: 200, aiObjects: 1000, aiChars: 60_000, aiPerDay: 100, points: 4000, rows: 100, cols: 30, cell: 1000, file: 5 * 1024 * 1024, files: 300 }
+export const LIMITS = { objects: 10_000, message: 2 * 1024 * 1024, coord: 1e7, text: 5000, people: 100, perSecond: 60, burst: 200, aiObjects: 1000, aiChars: 60_000, aiPerDay: 100, points: 4000, rows: 100, cols: 30, cell: 1000, file: 4 * 1024 * 1024, files: 300 }
 
 const ALPHA = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
 /** A letter and 16 random characters: 95 bits, made anywhere, so creation works offline and a retry is harmless. */

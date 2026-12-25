@@ -239,7 +239,7 @@ export class Board {
   }
   /** The server takes no SVG, because one can carry scripts: it goes up as a plain picture. */
   async #raster(f: Blob) { if (/png|jpeg|webp|gif/.test(f.type) && f.size < LIMITS.file) return this.upload(f); const i = new Image(), url = URL.createObjectURL(f); i.src = url; await i.decode(); const k = Math.min(1, 2000 / Math.max(i.naturalWidth, i.naturalHeight)), c = document.createElement('canvas'); c.width = Math.max(1, i.naturalWidth * k); c.height = Math.max(1, i.naturalHeight * k); c.getContext('2d')!.drawImage(i, 0, 0, c.width, c.height); URL.revokeObjectURL(url); return this.upload((await new Promise<Blob | null>(r => c.toBlob(r, 'image/webp', 0.86)))!) }
-  upload = async (data: Blob): Promise<string> => { if (data.size > LIMITS.file) throw new Error('A file can be up to 5 MB.'); return (await api('POST', `/boards/${this.s.id}/files`, data)).id }
+  upload = async (data: Blob): Promise<string> => { if (data.size > LIMITS.file) throw new Error('A file can be up to 4 MB.'); return (await api('POST', `/boards/${this.s.id}/files`, data)).id }
 
   /** Closes most of the gap in each frame, at the same speed on every screen: smooth between messages, and never far behind. */
   #chase(c: { x: number; y: number; sx: number; sy: number; f: number }, now: number) {
@@ -666,6 +666,8 @@ export class Board {
 
   /** A real page in a browser on our server, which everybody here sees and editors use together. One at a time for each person. */
   web = $state.raw<Remote | null>(null)
+  /** Whether this deployment has such browsers: they need a server of their own. */
+  readonly real = import.meta.env.VITE_NO_BROWSE !== '1'
   /** Who is in the shared page of a card. */
   inWeb(id: string) { return this.s.people.filter(p => p.web === id) }
   startWeb(id: string) {
