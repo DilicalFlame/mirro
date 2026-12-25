@@ -1,8 +1,120 @@
+<div align="center">
+
+<img src="apps/web/public/logo.svg" width="72" alt="Mirro logo">
+
 # Mirro
 
-A shared whiteboard for retros, brainstorms and system design. Everyone edits at once, work done offline merges when you are back, and a facilitator sorts notes into themes, draws diagrams from a sentence, writes the summary and reviews a design.
+**An infinite whiteboard where a whole team edits at once, work done offline merges cleanly,<br>and an AI facilitator tidies up when the talking stops.**
 
-**On a board**
+[![CI](https://github.com/DilicalFlame/mirro/actions/workflows/ci.yml/badge.svg)](https://github.com/DilicalFlame/mirro/actions/workflows/ci.yml)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
+![Svelte](https://img.shields.io/badge/Svelte_5-FF3E00?logo=svelte&logoColor=white)
+![Yjs](https://img.shields.io/badge/CRDT-Yjs-2348D6)
+![Postgres](https://img.shields.io/badge/Postgres-4169E1?logo=postgresql&logoColor=white)
+![Redis](https://img.shields.io/badge/Redis-DC382D?logo=redis&logoColor=white)
+
+[Setup](#setup) · [Test logins](#test-logins) · [Feature status](#feature-status) · [Test hooks](#test-hooks) · [Tests](#tests) · [AI usage log](#ai-usage-log) · [**Architecture**](ARCHITECTURE.md)
+
+</div>
+
+![Three people on one board, with live cursors](docs/screenshots/realtime.png)
+
+## Screenshots
+
+| Landing page | Boards |
+|:-:|:-:|
+| ![Landing page](docs/screenshots/landing.png) | ![List of boards](docs/screenshots/boards.png) |
+| **AI: notes sorted into themes** | **AI: a diagram from one sentence** |
+| ![Nine notes in three labelled themes](docs/screenshots/cluster.png) | ![URL shortener drawn as shapes and connectors](docs/screenshots/diagram.png) |
+| **Comments and mentions** | **Version history** |
+| ![Comment threads beside the board](docs/screenshots/comments.png) | ![Earlier versions of a board](docs/screenshots/history.png) |
+| **Sharing and roles** | **Live cursors** |
+| ![Share dialog with roles and a link](docs/screenshots/share.png) | ![Three people on one board](docs/screenshots/realtime.png) |
+
+<sub>The two AI pictures were taken with `AI_FAKE=1`, which gives fixed answers instead of calling the model.</sub>
+
+## Setup
+
+### Everything in containers
+
+Needs Docker.
+
+```sh
+git clone https://github.com/DilicalFlame/mirro.git && cd mirro
+{ echo PUBLIC_URL=http://localhost; echo EVAL_HOOKS=1; echo AI_FAKE=1
+  for k in POSTGRES_PASSWORD TICKET_SECRET INTERNAL_KEY; do echo "$k=$(openssl rand -hex 32)"; done; } > .env
+docker compose up -d --build --wait      # http://localhost
+docker compose exec -e DEMO_PASSWORD=mirro-demo-2026 api-1 node db/seed.ts   # demo workspace and logins
+```
+
+### For development
+
+Needs Node 24, pnpm and Docker.
+
+```sh
+pnpm install
+pnpm dev                                 # http://localhost:5173, writes .env.local with fresh secrets
+DEMO_PASSWORD=mirro-demo-2026 pnpm seed  # once, in a second terminal
+```
+
+### Settings
+
+Every setting is in [`.env.example`](.env.example).
+
+| Variable | What it does |
+|---|---|
+| `PUBLIC_URL` | The address people use. With `https://your.domain`, Caddy fetches the certificate. |
+| `POSTGRES_PASSWORD`, `TICKET_SECRET`, `INTERNAL_KEY` | Secrets. Make each with `openssl rand -hex 32`. |
+| `ANTHROPIC_API_KEY` | For real AI answers. Only the worker receives it. |
+| `AI_FAKE` | `1` gives fixed answers without a key, `0` calls the model. |
+| `AI_MODEL` | The Claude model, `claude-sonnet-5-6` by default. |
+| `EVAL_HOOKS` | `1` opens the [test hooks](#test-hooks) and `/eval`. |
+| `BROWSER_PAGES` | How many shared web pages may be open at once. |
+
+## Test logins
+
+The seed command above creates the Northwind workspace. These accounts hold demo data only.
+
+| Email | Password | Role |
+|---|---|---|
+| `ana@northwind.example` | `mirro-demo-2026` | Owner |
+| `ben@northwind.example` | `mirro-demo-2026` | Editor |
+| `mia@northwind.example` | `mirro-demo-2026` | Editor |
+| `tomas@northwind.example` | `mirro-demo-2026` | Commenter |
+| none, open `/s/demo` | none | Viewer, as a guest |
+
+To see live editing, log in as Ana and as Ben in two different browsers and open **Q3 retro**.
+
+## Feature status
+
+| | Requirement | Status | Where to look |
+|---|---|:-:|---|
+| **M1** | Accounts, workspaces, boards, four roles enforced on the server, share links | ✅ | `apps/api` |
+| **M2** | Infinite canvas: shapes, notes, text, connectors, frames; select, move, resize; undo and redo per person | ✅ | `apps/web/src/canvas` |
+| **M3** | CRDT sync, live cursors with names, 10+ editors, offline edits merge | ✅ | `apps/sync` |
+| **M4** | Snapshot compaction, version history with restore, 2,000 objects in under 2 seconds | ✅ | `apps/sync/log.ts` |
+| **M5** | Comments and mentions on objects, notifications | ✅ | `apps/api/talk.ts` |
+| **M6** | AI: cluster notes, text to diagram, summary with action items; async with progress, synced, undoable | 🟡 | `apps/worker` |
+| **G1** | Export to PNG, SVG and PDF; templates | ✅ | `apps/web/src/panels/Export.svelte` |
+| **G2** | Smooth panning at 2,000 objects | ✅ | `tests/load.spec.ts` |
+| **Bonus** | Voice to sticky notes | ✅ | `apps/web/src/panels/Voice.svelte` |
+| **Bonus** | "Critique my design", which leaves comments | 🟡 | `apps/worker/kinds.ts` |
+| **Bonus** | Realtime across two server instances with Redis | ✅ | `compose.yml` |
+
+✅ built and covered by automated tests. 🟡 built, and tested from start to finish with fixed answers; the run against the live model is still to be recorded here. The voice test uses simulated speech.
+
+**Measured** on 26 December 2026, on one Windows PC running the production containers:
+
+| Check | Result |
+|---|---|
+| Six real browsers and the REST API writing at once, one browser going offline | 151 of 151 objects, the same everywhere |
+| Six raw clients, 600 objects, one sync instance stopped halfway | no lost edits |
+| 300 creates at once, then 600 patches at once | 1.0 s and 1.0 s, no lost edits |
+| Board with 2,000 objects, first paint | 0.6 to 0.9 s |
+| The same board while panning | 95% of frames within 7.1 ms |
+
+<details>
+<summary><b>Everything you can do on a board</b></summary>
 
 - Draw with a pen or marker, rub out with the eraser, and point with the laser. Hold still at the end of a stroke and it becomes a clean shape or line.
 - Notes in eight colours, nine shapes, connectors, frames, pictures (paste, drop or pick) and stamps. `Ctrl` and an arrow key grows a flowchart.
@@ -18,68 +130,73 @@ A shared whiteboard for retros, brainstorms and system design. Everyone edits at
 - Drop or paste an Excalidraw drawing and it becomes objects you can edit.
 - Present frame by frame, run a timer, and right-click for the rest. Press `?` for every shortcut.
 
-## Run it
+</details>
 
-**Everything in containers.** Needs Docker.
+## Test hooks
+
+Open when `EVAL_HOOKS=1`. Changes go through the same document as the canvas, so open browsers show them live.
+
+| Method | Path | Returns |
+|---|---|---|
+| `POST` | `/api/eval/session` | `board_id`, `owner_token`, `editor_token`, `commenter_token`, `viewer_token` |
+| `GET` | `/api/boards/{board_id}/objects` | `{"objects": [{"id", "type", "x", "y", "w", "h", "text", …}]}` |
+| `POST` | `/api/boards/{board_id}/objects` | the new object with its `id` |
+| `PATCH` | `/api/boards/{board_id}/objects/{id}` | the changed object |
 
 ```sh
-{ echo PUBLIC_URL=http://localhost; echo EVAL_HOOKS=1; echo AI_FAKE=1
-  for k in POSTGRES_PASSWORD TICKET_SECRET INTERNAL_KEY; do echo "$k=$(openssl rand -hex 32)"; done; } > .env
-docker compose up -d --build --wait      # http://localhost
+BASE=http://localhost
+S=$(curl -s -X POST $BASE/api/eval/session)
+BOARD=$(echo "$S" | jq -r .board_id); TOKEN=$(echo "$S" | jq -r .editor_token)
+curl -s -X POST $BASE/api/boards/$BOARD/objects -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"type":"sticky","x":0,"y":0,"w":160,"h":160,"text":"Hello"}'
+echo "$BASE/b/$BOARD?token=$TOKEN"       # open the board in a browser
 ```
 
-`AI_FAKE=1` gives the facilitator fixed answers. For real ones set `AI_FAKE=0` and `ANTHROPIC_API_KEY` in `.env`; only the worker receives the key. For a server, set `PUBLIC_URL=https://your.domain` and Caddy fetches the certificate. All settings: `.env.example`.
+`/eval` does the same from a page and runs a check. `/status` shows the live instances and latencies.
 
-**For development.** Needs Node 24, pnpm and Docker.
+## Tech stack
 
-```sh
-pnpm install
-pnpm dev                                 # http://localhost:5173, writes .env.local with fresh secrets
-pnpm seed                                # once: the Northwind demo workspace and /s/demo; prints the password
-```
-
-The landing page is `landing/`, plain files with no build step. It is served at `/`; the application has every other address.
-
-## How it fits together
-
-```
- browser ──https──> Caddy ──┬── /            landing/ (static, GSAP)
-  Svelte 5, canvas          ├── /b/… /w/…    apps/web (static, works offline)
-  Yjs copy in IndexedDB     ├── /api/*       api-1, api-2     Hono: accounts, permissions, REST
-        │                   └── /sync        sync-1, sync-2   Hocuspocus: the only writer of boards
-        └── WebSocket ─────────────────────────┘   │
-                                                   ├── Postgres  an append-only log per board, snapshots, versions
-          worker  <── BullMQ ── Redis ─────────────┘             everything else in plain tables
-          facilitator jobs      queue, relay between instances, events
-```
-
-- **A board is a Yjs document.** Each edit is applied locally, sent to a sync instance, appended to Postgres within about 50 ms and only then called saved. Every 500 rows, and when a board closes, the log is compacted into a snapshot.
-- **One path for writes.** REST calls and the facilitator hand their changes to the sync service, so they meet live edits under the same merge rules, undo and permissions.
-- **Two sync instances** relay through Redis. Losing one costs its clients a reconnect and no edits.
-- **Roles are checked on the server** for each REST call and each socket. Lowering a role changes open boards at once.
-- **A board can be shared on its own.** Its owners invite by email, answer requests for access or copy a link, from the board or the list of boards. Those people see that board and nothing else of the workspace.
-- **The facilitator proposes, code decides.** The model returns a small JSON answer; code checks it, places everything and applies it as one change that anybody can undo. An undo keeps whatever people have changed since.
-
-| Folder | |
+| Part | Built with |
 |---|---|
-| `packages/contracts` | object schema, roles, limits, API shapes |
-| `packages/board` | operations on a document: apply, undo, layout, templates, SVG |
-| `apps/api`, `apps/sync`, `apps/worker`, `apps/web` | the services and the client |
-| `db` | schema, migrations, demo data, smoke test, repair |
+| Client | Svelte 5, Canvas 2D, Yjs, IndexedDB, service worker; GSAP on the landing page |
+| Realtime | Hocuspocus, Redis pub/sub |
+| API and jobs | Node 24, Hono, Zod, BullMQ |
+| Storage | Postgres 18, Redis 8 |
+| AI | Claude through the Anthropic SDK, with structured outputs |
+| Delivery | Docker Compose, Caddy, GitHub Actions |
 
-## Test it
+The diagram, the data model and the trade-offs are in [**ARCHITECTURE.md**](ARCHITECTURE.md).
 
-With `pnpm dev` running (add `AI_FAKE=1`), or against any deployment by setting `BASE`, for example `BASE=http://localhost pnpm test`:
+## Tests
+
+With `pnpm dev` running (add `AI_FAKE=1`), or against any deployment by setting `BASE`:
 
 ```sh
 pnpm check          # types
-pnpm test           # documents, API contract, the facilitator's twelve fixed inputs
+pnpm test           # documents, API contract, facilitator
 pnpm test:e2e       # browser journeys, roles, offline, exports, accessibility, 2,000 objects
 pnpm test:storm     # six editors, 600 objects, one loses its network
 KILL="docker compose stop sync-1" BASE=http://localhost pnpm test:storm    # and a sync instance goes away
+AI_FAKE=0 pnpm test facilitator    # the facilitator's fixed inputs on the real model
 ```
 
-`/eval` makes throwaway sessions and runs a check from the browser. `/status` shows the live instances and latencies. `AI_FAKE=0 pnpm test facilitator` runs the twelve inputs on the real model.
+CI runs all of them except the last against the production images, and scans the history for secrets.
+
+## AI usage log
+
+**In the product:** the facilitator calls Claude for clustering, diagrams, summaries and critiques. The prompts are in [`apps/worker/kinds.ts`](apps/worker/kinds.ts).
+
+**In building it:** the code, tests and documentation were written with Claude Code (Claude Opus 5.6), working from a written specification and UI designs, and directed by Devesh.
+
+| Date | What Claude Code was used for | Direction given |
+|---|---|---|
+| 24 Dec | First version: landing page, API, sync, worker, client, tests, containers | The specification and UI designs |
+| 24 Dec | Sharing single boards, live cursors, layout fixes | Problems found while using the app |
+| 24 Dec | Drawing tools, themes, voting, Excalidraw import | Take the best ideas from well-known whiteboards |
+| 24 Dec | Rotation, laser fix, new toolbar, keyboard focus | Problems found while using the app |
+| 24 Dec | Tables, web pages on the board, voice notes, groups, Mermaid | Requested features |
+| 24 Dec | Shared real web pages, with sound | Requested features |
+| 26 Dec | Check against the brief, two unreliable tests fixed, README, architecture document, screenshots | The brief and the submission checklist |
 
 ## Run it for others
 
@@ -107,11 +224,3 @@ KILL="docker compose stop sync-1" BASE=http://localhost pnpm test:storm    # and
 - An open page lies above everything else on the board.
 - In drawings from Excalidraw, the colours become the nearest ones here.
 - Across a workspace, search matches board titles. The text of notes is searched inside an open board.
-
-## Where it differs from the specification
-
-- Heartbeats are kept in Redis sorted sets, and each board has a home instance for REST writes, chosen by hashing, so a read straight after a write sees it.
-- Who came in through which link is a table of its own instead of a column on the session: one person can use several links.
-- Invitations last 14 days, and one can be for a single board. The specification adds only workspace members to a board.
-- Cursors stay, dimmed, when a pointer leaves the canvas, and names fade only when more than eight people are here.
-- A tab in the background closes its event stream and catches up when it is shown, because browsers allow six connections per host.
