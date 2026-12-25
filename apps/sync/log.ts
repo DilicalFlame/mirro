@@ -2,16 +2,16 @@ import * as Y from 'yjs'
 import postgres from 'postgres'
 import { listObjects } from '@mirro/board'
 import { FILLS, newId, type BoardObject } from '@mirro/contracts'
-import { log } from '@mirro/contracts/server'
+import { dbMax, dbUrl, log } from '@mirro/contracts/server'
 
 /* The append log, compaction and versions. Everything that makes a board durable is in this file. */
-export const sql = postgres(process.env.DATABASE_URL!, { max: 12, onnotice: () => {} })
+export const sql = postgres(dbUrl(process.env.DATABASE_URL!), { max: dbMax(12), onnotice: () => {} })
 const BATCH = 50, COMPACT_AFTER = 500, AUTO = 10 * 60_000
 export const KEEP: Record<string, number> = { auto: 50, before_ai: 20, before_restore: 20 }
 
 export type Live = {
   id: string; doc: Y.Doc; pending: Uint8Array[]; actors: Set<string>; since: number; timer?: NodeJS.Timeout
-  writing: Promise<void> | null; rows: number; versionAt: number; failing: boolean; gone: boolean; onState: (ok: boolean) => void; onGone: () => void
+  writing: Promise<void> | null; /** the log is applied up to here */ upto: number; rows: number; versionAt: number; failing: boolean; gone: boolean; onState: (ok: boolean) => void; onGone: () => void
 }
 export const delays: number[] = [] // received to logged, for /status
 
@@ -24,7 +24,23 @@ export async function load(id: string, doc: Y.Doc) {
     select 1, seq, bytes from board_update where board_id = ${id} and seq > coalesce((select upto_seq from s), 0) order by k, seq`
   doc.transact(() => { for (const r of rows) Y.applyUpdate(doc, r.bytes) }, { source: 'local', skipStoreHooks: true, loading: true })
   const [v] = await sql`select max(created_at) as at from board_version where board_id = ${id} and kind in ('auto','created')`
-  return { rows: rows.filter(r => r.k === 1).length, versionAt: v.at ? +v.at : Date.now() }
+  return { upto: Number(rows.at(-1)?.seq ?? 0), rows: rows.filter(r => r.k === 1).length, versionAt: v.at ? +v.at : Date.now() }
+}
+
+const reading = new WeakMap<Live, { now: Promise<void>; next?: Promise<void> }>()
+/** Takes in what other instances have written since. Their relay is quick, but a read straight after a write must not depend on it.
+    Calls that arrive during one query share the next: it begins after them, so it sees all they may expect. */
+export function catchUp(b: Live): Promise<void> {
+  const r = reading.get(b); if (r?.next) return r.next
+  const begin = () => { const now = readOn(b), mine = { now }; reading.set(b, mine); return now.finally(() => { if (reading.get(b) === mine && !(mine as any).next) reading.delete(b) }) }
+  return r ? (r.next = r.now.catch(() => {}).then(begin)) : begin()
+}
+async function readOn(b: Live) {
+  const rows = await sql`with s as (select upto_seq, bytes from board_snapshot where board_id = ${b.id} and upto_seq > ${b.upto} order by upto_seq desc limit 1)
+    select 0 as k, upto_seq as seq, bytes from s union all
+    select 1, seq, bytes from board_update where board_id = ${b.id} and seq > coalesce((select upto_seq from s), ${b.upto}) order by k, seq`
+  if (rows.length) b.doc.transact(() => { for (const r of rows) Y.applyUpdate(b.doc, r.bytes, { source: 'redis' }) }, { source: 'redis' })
+  b.upto = Math.max(b.upto, Number(rows.at(-1)?.seq ?? 0))
 }
 
 export function note(b: Live, update: Uint8Array, actor: string) {
@@ -56,13 +72,15 @@ export async function flush(b: Live): Promise<void> {
 }
 async function append(b: Live, batch: Uint8Array[], actors: string[]) {
   const bytes = batch.length === 1 ? batch[0] : Y.mergeUpdates(batch)
+  const got = { seq: 0 }
   await sql.begin(async t => {
     // The number is taken under the board's row lock, so commit order and number order are the same.
     const [r] = await t`update board set head_seq = head_seq + 1, updated_at = now() where id = ${b.id} returning head_seq`
     if (!r) { b.gone = true; return }
+    got.seq = r.head_seq
     await t`insert into board_update (board_id, seq, bytes, actor) values (${b.id}, ${r.head_seq}, ${Buffer.from(bytes)}, ${actors.join(',').slice(0, 2000)})`
   })
-  b.rows++
+  b.rows++; if (Number(got.seq) === b.upto + 1) b.upto++
   if (b.gone) b.onGone()
 }
 

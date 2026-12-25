@@ -24,6 +24,19 @@ export function readTicket(s: string, secret: string): Ticket | null {
   return t.exp > Date.now() ? t : null
 }
 
+/* ---------- one process for everything (apps/vercel) ---------- */
+/** API, sync and worker in one process, where any number of copies may run and none has an address. */
+export const ONE = process.env.ONE_PROCESS === '1'
+/** Filled in by apps/vercel: the calls that otherwise go over the network or the queue. */
+export const inside: { sync?: (path: string, body: any) => Promise<{ status: number; data: any }>; work?: (job: string) => Promise<void> } = {}
+/** Keeps a function awake until this is done, although its answer has been sent. */
+export function later(p: Promise<unknown>) { p = p.catch(() => {}); try { (globalThis as any)[Symbol.for('@vercel/request-context')]?.get?.()?.waitUntil?.(p) } catch { /* elsewhere nothing sleeps */ } }
+/** Providers add `channel_binding`, which the driver would pass on and the pooler refuse. */
+export const dbUrl = (url: string) => { const u = new URL(url); u.searchParams.delete('channel_binding'); return u.toString() }
+export const dbMax = (n: number) => (ONE ? 4 : n)
+/** A function ends after 300 seconds: sockets and streams close in good order before that, and come back. */
+export const TURN = 280_000
+
 /* ---------- the way to the sync service ---------- */
 export class SyncError extends Error { status: number; body: any; constructor(status: number, body: any) { super(body?.code ?? 'sync ' + status); this.status = status; this.body = body } }
 const ALIVE = 'sync:alive'
@@ -35,6 +48,7 @@ export type Instance = { id: string; url: string }
 export function syncClient(redis: Redis, key: string) {
   let known: Instance[] = [], at = 0
   async function instances(fresh = false) {
+    if (inside.sync) return [{ id: process.env.INSTANCE!, url: '' }]
     if (!fresh && Date.now() - at < 500) return known
     try { known = (await redis.zrangebyscore(ALIVE, Date.now() - 3000, '+inf')).map(s => { const i = s.indexOf(' '); return { id: s.slice(0, i), url: s.slice(i + 1) } }); at = Date.now() } catch { /* Redis is away: the last known list still serves */ }
     return known
@@ -42,6 +56,7 @@ export function syncClient(redis: Redis, key: string) {
   const rank = (board: string, i: Instance) => createHash('sha256').update(board + i.id).digest('hex')
   const home = (board: string, list: Instance[]) => [...list].sort((a, b) => (rank(board, a) < rank(board, b) ? -1 : 1)) // only the boards of a lost instance move
   async function call(url: string, method: string, body?: unknown, ms = 15_000) {
+    if (inside.sync) { const r = await inside.sync(url, body === undefined ? {} : JSON.parse(JSON.stringify(body))); if (r.status !== 200) throw new SyncError(r.status, r.data); return r.data }
     const res = await fetch(url, { method, headers: { 'x-internal-key': key, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(ms) })
     const json = await res.json().catch(() => null)
     if (!res.ok) throw new SyncError(res.status, json)

@@ -4,11 +4,11 @@ import { Redis as Relay } from '@hocuspocus/extension-redis'
 import * as Y from 'yjs'
 import { apply, applyRun, complete, difference, docFrom, flipRun, listObjects, lookOf, objectsOf, removal, runsOf, setText, toJson, valid, type Ops } from '@mirro/board'
 import { LIMITS, can, newId, type BoardEvent, type Ticket } from '@mirro/contracts'
-import { TICKET_LIFE, beat, env, log, readTicket, sameText, unbeat } from '@mirro/contracts/server'
+import { ONE, TICKET_LIFE, TURN, beat, env, later, log, readTicket, sameText, unbeat } from '@mirro/contracts/server'
 
 /* The only writer. Every use of Hocuspocus is in this file. */
 const E = env('DATABASE_URL', 'REDIS_URL', 'TICKET_SECRET', 'INTERNAL_KEY', 'PUBLIC_URL')
-const { sql, load, note, flush, compact, saveVersion, delays } = await import('./log.ts')
+const { sql, load, catchUp, note, flush, compact, saveVersion, delays } = await import('./log.ts')
 type Live = import('./log.ts').Live
 const ID = process.env.INSTANCE ?? 'sync-' + process.pid, PORT = +(process.env.PORT ?? 4000)
 const URL_ = `http://${process.env.PORT ? 'localhost' : ID}:${PORT}` // in compose the service is reachable by its name
@@ -25,6 +25,23 @@ const fail = (reason: string) => Object.assign(new Error(reason), { reason })
 class SafeRelay extends Relay {
   // Without Redis an instance still opens boards for its own clients, and catches up when Redis is back.
   async afterLoadDocument(p: any) { await Promise.race([super.afterLoadDocument(p).catch(() => {}), new Promise(r => setTimeout(r, 2500))]) }
+}
+/** For hosted Redis, where every message counts: silent while no other instance has the board, and at most one message in 60 ms.
+    An instance that opens the board says so, and is answered with everything it lacks. */
+class QuietRelay extends (SafeRelay as any) {
+  others = new Map<string, { at: number; any: boolean }>(); sent = new Map<string, number>()
+  constructor(o: any) {
+    super(o)
+    ;(this as any).sub.on('messageBuffer', (channel: Buffer, data: Buffer) => { if (data.toString('utf8', 1, data[0] + 1) !== ID) this.others.set(channel.toString().slice('mirro:'.length), { at: Date.now(), any: true }) })
+  }
+  async flushPublish(name: string) {
+    const now = Date.now(), wait = (this.sent.get(name) ?? 0) + 60 - now, up = super.flushPublish as (n: string) => Promise<void>
+    if (wait > 0) return void setTimeout(() => void this.flushPublish(name).catch(() => {}), wait)
+    this.sent.set(name, now); if (this.sent.size > 500) { this.sent.clear(); this.others.clear() }
+    let o = this.others.get(name)
+    if (!o || now - o.at > 30_000) this.others.set(name, (o = { at: now, any: await (this as any).hasOtherSubscribers(name) }))
+    if (o.any) await up.call(this, name); else (this as any).pendingPublishes.delete(name)
+  }
 }
 
 /** The document says whether a result is undone, however that was done; the job row follows it. */
@@ -60,7 +77,7 @@ function watch(doc: Document) {
 const server = new Server({
   port: PORT, stopOnSignals: false, quiet: true,
   websocketOptions: { maxPayload: LIMITS.message, perMessageDeflate: { threshold: 1024 } } as any,
-  extensions: [new SafeRelay({ createClient: () => { const r = new Redis(E.REDIS_URL, { maxRetriesPerRequest: 1 }); r.on('error', () => {}); return r }, identifier: ID, prefix: 'mirro', lockTimeout: 0, storeDelay: 0, awaitInitialSyncTimeout: 1500 })],
+  extensions: [new (ONE ? (QuietRelay as unknown as typeof SafeRelay) : SafeRelay)({ createClient: () => { const r = new Redis(E.REDIS_URL, { maxRetriesPerRequest: 1 }); r.on('error', () => {}); return r }, identifier: ID, prefix: 'mirro', lockTimeout: 0, storeDelay: 0, awaitInitialSyncTimeout: 1500 })],
 
   async onAuthenticate({ token, documentName, connectionConfig, requestHeaders, instance }: any) {
     const origin = requestHeaders.get('origin')
@@ -68,6 +85,7 @@ const server = new Server({
     const t = readTicket(token, E.TICKET_SECRET)
     if (!t || t.b !== documentName || t.exp - TICKET_LIFE < (changed.get(t.u) ?? 0)) throw fail('ticket')
     const d = instance.documents.get(documentName)
+    if (ONE && live.has(documentName)) await catchUp(live.get(documentName)!) // this copy may have been asleep
     if (d && Math.max(d.getConnectionsCount(), d.awareness.getStates().size) >= LIMITS.people) throw fail('board_full')
     connectionConfig.readOnly = !can(t.role, 'object.write')
     return { ...t, tokens: LIMITS.burst, tick: Date.now() }
@@ -79,9 +97,10 @@ const server = new Server({
       onState: ok => document.broadcastStateless(JSON.stringify({ t: 'log', ok })), onGone: () => kick(documentName),
     }
     live.set(documentName, b); watch(document); follow(document)
+    // Heard from the document itself and not from the onChange hook, which runs a moment later: a call that flushes right after its edit must find it here.
+    // The relay's changes are already logged by the instance that received them.
+    document.on('update', (update: Uint8Array, o: any) => { if (o?.source !== 'redis' && !o?.loading) note(b, update, (o?.connection?.context ?? o?.context)?.u ?? 'server') })
   },
-  // the relay's changes are already logged by the instance that received them
-  async onChange({ update, transactionOrigin: o, documentName, context }: any) { const b = live.get(documentName); if (b && o?.source !== 'redis' && !o?.loading) note(b, update, context?.u ?? 'server') },
   async beforeUnloadDocument({ documentName }: any) { const b = live.get(documentName); if (b) { await flush(b); await compact(b).catch(e => log('compaction failed', { board: b.id, error: e })) } },
   async afterUnloadDocument({ documentName, instance }: any) { if (!instance.documents.has(documentName)) live.delete(documentName) },
 
@@ -103,7 +122,10 @@ const server = new Server({
     }
     for (const id of removedClients) if (foreign(id)) removedClients.delete(id)
   },
-  async connected({ documentName, connectionInstance }: any) { if (live.get(documentName)?.failing) connectionInstance?.sendStateless(JSON.stringify({ t: 'log', ok: false })) },
+  async onDisconnect({ documentName }: any) { const b = live.get(documentName); if (ONE && b) later(flush(b).then(() => new Promise(r => setTimeout(r, 3000)))) },
+  async connected({ documentName, connectionInstance }: any) {
+    if (ONE) setTimeout(() => connectionInstance?.webSocket?.close(1012, 'restarting'), TURN + Math.random() * 10_000)
+    if (live.get(documentName)?.failing) connectionInstance?.sendStateless(JSON.stringify({ t: 'log', ok: false })) },
   async onStateless({ payload }: any) { // browsers report what they measured
     try { const m = JSON.parse(payload); for (const k of ['latency', 'load'] as const) if (Number.isFinite(m[k]) && m[k] > 0 && m[k] < 60_000) { seen[k].push({ at: Date.now(), ms: m[k] }); if (seen[k].length > 5000) seen[k].splice(0, 2500) } } catch { /* not ours */ }
   },
@@ -130,6 +152,7 @@ class Refuse extends Error { status: number; code: string; constructor(status: n
 
 async function applyCall(id: string, m: any) {
   return withBoard(id, async (d, b) => {
+    if (ONE) await catchUp(b)
     const by: string = m.by, o = local(by); let kept: string[] = [], version: any
     if (m.undo || m.redo) {
       const run = runsOf(d).get(m.undo ?? m.redo)
@@ -176,17 +199,24 @@ async function http(req: any, res: any) {
   try {
     if (req.url === '/healthz') return send(stopping ? 503 : 200, { ok: !stopping, id: ID })
     if (!req.url.startsWith('/internal/') || !sameText(String(req.headers['x-internal-key'] ?? ''), E.INTERNAL_KEY)) return send(404, { code: 'not_found' })
+    const r = await answer(req.url, () => body(req)); send(r.status, r.data)
+  } catch (e) { log('request failed', { error: e }); send(503, { code: 'sync_unavailable' }) }
+}
+/** What the API and the worker ask, over the network or from the same process. */
+export async function answer(url: string, body: () => Promise<any>): Promise<{ status: number; data: any }> {
+  const send = (status: number, data: any) => ({ status, data })
+  try {
     if (stopping) return send(503, { code: 'sync_unavailable' })
-    if (req.url === '/internal/stats') return send(200, stats())
-    const [, id, what] = /^\/internal\/boards\/([\w-]+)\/(apply|objects|versions)$/.exec(req.url) ?? []
-    if (what === 'objects') return send(200, await withBoard(id, async d => ({ objects: listObjects(d), look: lookOf(d) })))
-    if (what === 'apply') return send(200, await applyCall(id, await body(req)))
-    if (what === 'versions') { const m = await body(req); return send(200, await withBoard(id, async (d, b) => { await flush(b); return m.restore ? restore(d, b, m.restore, m.by, m.name ?? '') : saveVersion(b, m.kind, m.name ?? null, [m.by]).then(async v => { if (m.kind === 'created') await compact(b); return v }) })) }
-    send(404, { code: 'not_found' })
+    if (url === '/internal/stats') return send(200, stats())
+    const [, id, what] = /^\/internal\/boards\/([\w-]+)\/(apply|objects|versions)$/.exec(url) ?? []
+    if (what === 'objects') return send(200, await withBoard(id, async (d, b) => { if (ONE) await catchUp(b); return { objects: listObjects(d), look: lookOf(d) } }))
+    if (what === 'apply') return send(200, await applyCall(id, await body()))
+    if (what === 'versions') { const m = await body(); return send(200, await withBoard(id, async (d, b) => { if (ONE) await catchUp(b); await flush(b); return m.restore ? restore(d, b, m.restore, m.by, m.name ?? '') : saveVersion(b, m.kind, m.name ?? null, [m.by]).then(async v => { if (m.kind === 'created') await compact(b); return v }) })) }
+    return send(404, { code: 'not_found' })
   } catch (e: any) {
     if (e instanceof Refuse) return send(e.status, { code: e.code })
     if (e?.reason === 'not_found') return send(404, { code: 'not_found' })
-    log('internal call failed', { url: req.url, error: e }); send(503, { code: 'sync_unavailable' })
+    log('internal call failed', { url, error: e }); return send(503, { code: 'sync_unavailable' })
   }
 }
 
@@ -208,9 +238,11 @@ function presence() {
   for (const d of hp.documents.values()) { const at = new Map(d.getConnections().map((c: any) => [c.context.u, { id: c.context.u, name: c.context.name, colour: c.context.colour }])); if (at.size) out[d.name] = [...at.values()] }
   return JSON.stringify(out)
 }
-const pulse = setInterval(() => { beat(redis, ID, URL_).catch(() => {}); redis.set('presence:' + ID, presence(), 'EX', 4).catch(() => {}) }, 1000)
-await server.listen()
-await beat(redis, ID, URL_).catch(() => {})
+const pulse = ONE
+  ? setInterval(() => { const p = presence(); if (p !== '{}') redis.set('presence:' + ID, p, 'EX', 15).catch(() => {}) }, 10_000)
+  : setInterval(() => { beat(redis, ID, URL_).catch(() => {}); redis.set('presence:' + ID, presence(), 'EX', 4).catch(() => {}) }, 1000)
+export const sockets = server.httpServer
+if (!ONE) { await server.listen(); await beat(redis, ID, URL_).catch(() => {}) }
 log('sync ready', { id: ID, port: PORT })
 
 /** Leave in order: no new calls, everything written, sockets closed with "restarting". */
