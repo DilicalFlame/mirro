@@ -107,10 +107,10 @@ const server = new Server({
   },
   async onDisconnect({ documentName, context }: any) { context.deaf?.(); const b = live.get(documentName); if (ONE && b) later(flush(b).then(() => (b.doc as Document).getConnections().length ? undefined : compact(b)).then(() => new Promise(r => setTimeout(r, 1000)))) },
   async onAwarenessUpdate({ document, added, updated, removed, transactionOrigin }: any) { if (ONE && transactionOrigin?.source !== 'redis') tellAware(document, [...added, ...updated, ...removed]) },
-  async connected({ documentName, connectionInstance, context }: any) {
+  async connected({ documentName, connection, context }: any) {
     if (ONE) { context.deaf = inside.listen!(); const b = live.get(documentName); if (b) { later(catchUp(b)); later(redis.publish('who', `${ID} ${b.id}`)) } }
-    if (ONE) setTimeout(() => connectionInstance?.webSocket?.close(1012, 'restarting'), TURN + Math.random() * 10_000)
-    if (live.get(documentName)?.failing) connectionInstance?.sendStateless(JSON.stringify({ t: 'log', ok: false })) },
+    if (ONE) setTimeout(() => connection.webSocket.close(1012, 'restarting'), TURN + Math.random() * 10_000)
+    if (live.get(documentName)?.failing) connection.sendStateless(JSON.stringify({ t: 'log', ok: false })) },
   async onStateless({ payload }: any) { // browsers report what they measured
     try { const m = JSON.parse(payload); for (const k of ['latency', 'load'] as const) if (Number.isFinite(m[k]) && m[k] > 0 && m[k] < 60_000) { seen[k].push({ at: Date.now(), ms: m[k] }); if (seen[k].length > 5000) seen[k].splice(0, 2500) } } catch { /* not ours */ }
   },
