@@ -201,6 +201,7 @@ CI runs all of them except the last against the production images, and scans the
 ## Run it for others
 
 - **Release:** `./release.sh NEW_TAG OLD_TAG` moves services one at a time, smoke tests, and goes back on failure.
+- **On Ubuntu 23.10 or later**, shared web pages need `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` on the server, because Chromium builds its sandbox with user namespaces. To keep it after a restart, put the setting in `/etc/sysctl.d/`. Everything else works without it.
 - **Back up:** `docker compose exec -T postgres pg_dump -U mirro -Fc mirro > backup.dump`
 - **Restore**, with the services stopped, since they hold boards and connections open:
   ```sh

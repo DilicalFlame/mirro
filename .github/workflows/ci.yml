@@ -35,6 +35,8 @@ jobs:
       - run: docker compose up -d --build --wait
       - run: docker compose exec -T api-1 node db/smoke.ts
       - run: pnpm exec playwright install --with-deps chromium
+      - name: Let Chromium build its sandbox, which Ubuntu forbids by default
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Document, contract, facilitator and shared browser
         run: BASE=http://localhost pnpm test
       - name: Storm, with a sync instance stopped in the middle
