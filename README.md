@@ -65,7 +65,9 @@ Every setting is in [`.env.example`](.env.example).
 |---|---|
 | `PUBLIC_URL` | The address people use. With `https://your.domain`, Caddy fetches the certificate. |
 | `POSTGRES_PASSWORD`, `TICKET_SECRET`, `INTERNAL_KEY` | Secrets. Make each with `openssl rand -hex 32`. |
-| `ANTHROPIC_API_KEY` | For real AI answers. Only the worker receives it. |
+| `GROQ_API_KEY` | For real AI answers from Groq. Only the worker receives it. |
+| `GROQ_MODEL` | The Groq model, `openai/gpt-oss-120b` by default. At its rate limit, `openai/gpt-oss-20b` is asked once instead. |
+| `ANTHROPIC_API_KEY` | For answers from Claude, when there is no Groq key. |
 | `AI_FAKE` | `1` gives fixed answers without a key, `0` calls the model. |
 | `AI_MODEL` | The Claude model, `claude-sonnet-5-6` by default. |
 | `EVAL_HOOKS` | `1` opens the [test hooks](#test-hooks) and `/eval`. |
@@ -162,8 +164,8 @@ echo "$BASE/b/$BOARD?token=$TOKEN"       # open the board in a browser
 | Realtime | Hocuspocus, Redis pub/sub |
 | API and jobs | Node 24, Hono, Zod, BullMQ |
 | Storage | Postgres 18, Redis 8 |
-| AI | Claude through the Anthropic SDK, with structured outputs |
-| Delivery | Docker Compose, Caddy, GitHub Actions |
+| AI | GPT-OSS on Groq, or Claude; both with structured outputs |
+| Delivery | Vercel, or Docker Compose and Caddy; GitHub Actions |
 
 The diagram, the data model and the trade-offs are in [**ARCHITECTURE.md**](ARCHITECTURE.md).
 
@@ -184,7 +186,7 @@ CI runs all of them except the last against the production images, and scans the
 
 ## AI usage log
 
-**In the product:** the facilitator calls Claude for clustering, diagrams, summaries and critiques. The prompts are in [`apps/worker/kinds.ts`](apps/worker/kinds.ts).
+**In the product:** the facilitator asks a model on Groq (or Claude, with that key instead) for clustering, diagrams, summaries and critiques. The prompts are in [`apps/worker/kinds.ts`](apps/worker/kinds.ts).
 
 **In building it:** the code, tests and documentation were written with Claude Code (Claude Opus 5.6), working from a written specification and UI designs, and directed by Devesh.
 
@@ -197,8 +199,22 @@ CI runs all of them except the last against the production images, and scans the
 | 24 Dec | Tables, web pages on the board, voice notes, groups, Mermaid | Requested features |
 | 24 Dec | Shared real web pages, with sound | Requested features |
 | 26 Dec | Check against the brief, two unreliable tests fixed, README, architecture document, screenshots | The brief and the submission checklist |
+| 26 Dec | Groq for the facilitator, one-function build for Vercel | Use Groq for the AI, and deploy to Vercel |
 
-## Run it for others
+## Deploy to Vercel
+
+[`apps/vercel`](apps/vercel) puts the API, the sync service and the facilitator into one function, and the client beside it as static files. It needs a Postgres and a Redis that Vercel can reach. Without `REDIS_URL` and `DATABASE_URL` the pages open, but nobody can log in.
+
+```sh
+vercel link
+vercel env add NAME production     # PUBLIC_URL, DATABASE_URL, REDIS_URL, TICKET_SECRET, INTERNAL_KEY, GROQ_API_KEY, AI_FAKE=0, EVAL_HOOKS=1
+DATABASE_URL=... node db/migrate.ts
+vercel deploy --prod
+```
+
+What differs from the containers: shared real web pages are not offered, since they need a server of their own. A function ends after five minutes, so clients reconnect about that often; edits made in between are kept on the device and sent again.
+
+## Run it on a server
 
 - **Release:** `./release.sh NEW_TAG OLD_TAG` moves services one at a time, smoke tests, and goes back on failure.
 - **On Ubuntu 23.10 or later**, shared web pages need `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` on the server, because Chromium builds its sandbox with user namespaces. To keep it after a restart, put the setting in `/etc/sysctl.d/`. Everything else works without it.
@@ -214,7 +230,7 @@ CI runs all of them except the last against the production images, and scans the
 
 ## Known limits
 
-- One server is one point of failure. Postgres and Redis run once.
+- With Docker Compose, one server is one point of failure. Postgres and Redis run once.
 - 10,000 objects and 100 people per board are enforced limits; tests go up to 2,000 objects and seven clients.
 - There is no email. Invitations are links to copy, and there is no password reset by mail. Addresses are not verified either: inviting an email lets in whoever signed up with it.
 - Speech becomes text through the browser's own recognition. Where a browser has none, you get the recording. Recent versions of Chrome recognise many languages on the device; elsewhere the browser may send the audio to its vendor, and Mirro asks before that.

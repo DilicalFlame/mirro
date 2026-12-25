@@ -28,7 +28,7 @@ flowchart LR
   end
   P[("Postgres<br/>log, snapshots,<br/>versions, tables")]
   Q[("Redis<br/>pub/sub, queue,<br/>limits, heartbeats")]
-  M["Claude API"]
+  M["Groq<br/>or Claude"]
 
   B -- "HTTPS, WebSocket" --> C
   C -- "/api" --> A
@@ -52,9 +52,27 @@ flowchart LR
 | Web client | `apps/web`, `landing` | Canvas, local copy of the board, offline edits, exports | IndexedDB on the device |
 | API ×2 | `apps/api` | Accounts, workspaces, roles, links, comments, votes, REST objects, job creation | No |
 | Sync ×2 | `apps/sync` | Authenticates sockets, merges and relays updates, writes the log, compacts, saves and restores versions | Open boards in memory, all rebuilt from Postgres |
-| Worker | `apps/worker` | Runs AI jobs from the queue. The only service that receives the Anthropic key | No |
+| Worker | `apps/worker` | Runs AI jobs from the queue. The only service that receives the key of the model | No |
 | Browser | `apps/browser` | Runs shared web pages in Chromium. No database access; its pages reach the public internet only | Open pages |
 | Shared code | `packages/contracts`, `packages/board` | Roles, limits, request schemas; operations on a board document | |
+
+### The same on Vercel
+
+```mermaid
+flowchart LR
+  B["Web client"] -- "files" --> F["Static files"]
+  B -- "HTTPS, WebSocket" --> V["Function, one or more copies<br/>API + sync + facilitator"]
+  V <-- "relay between copies" --> Q[("Redis")]
+  V -- "log, snapshots, tables" --> P[("Postgres")]
+  V --> M["Groq"]
+```
+
+[`apps/vercel`](apps/vercel) runs the same code in one process. Four things change:
+
+- **Any copy may get any request.** So before it reads or changes a board, a copy first applies what others have added to the log in Postgres. A read straight after a write is right even if the relay is late.
+- **No queue.** A job runs in the function that accepted it, with the same three attempts. One that was cut off is marked as failed when the next is asked for.
+- **Five minutes at most.** Sockets close in good order shortly before that, and clients reconnect.
+- **Less traffic in Redis.** A copy publishes nothing while no other has the board, and otherwise at most once in 60 ms per board.
 
 ## How an edit travels
 
@@ -120,10 +138,10 @@ Order on the canvas uses fractional indexes, so bringing something to the front 
 
 ```mermaid
 flowchart LR
-  A["POST /ai/jobs"] --> B["ai_job row<br/>+ BullMQ"] --> C["Worker reads<br/>the board"] --> D["Claude returns<br/>small JSON"] --> E["Code checks it<br/>and lays it out"] --> F["Sync applies it<br/>as one edit"] --> G["Everyone sees it<br/>and can undo it"]
+  A["POST /ai/jobs"] --> B["ai_job row<br/>+ BullMQ"] --> C["Worker reads<br/>the board"] --> D["Model returns<br/>small JSON"] --> E["Code checks it<br/>and lays it out"] --> F["Sync applies it<br/>as one edit"] --> G["Everyone sees it<br/>and can undo it"]
 ```
 
-- **The model decides meaning, code decides everything else.** Claude returns themes, nodes or findings as structured output. It never returns coordinates.
+- **The model decides meaning, code decides everything else.** It returns themes, nodes or findings as structured output. It never returns coordinates.
 - **Answers are checked.** Unknown ids are dropped, a forgotten note goes to "Other", and each note lands in exactly one theme. An action item must cite a note, and an owner or date is kept only if a cited note states it. If the answer has problems, the model is asked once more with the problems listed.
 - **Board text is data.** It is sent apart from the instructions, and the prompt says that text in it is never an instruction.
 - **Progress** is stored in `ai_job` and broadcast to the board.
@@ -222,6 +240,7 @@ The schema is in [`db/`](db). Inside the document:
 | Canvas instead of DOM elements | 2,000 objects pan smoothly | Text editing and accessibility need their own layer: a text field and a list for screen readers |
 | AI results are laid out by code | No overlaps, no made-up positions, testable without a model | Less freedom in how a result looks |
 | Files in Postgres | One thing to back up | Not for large media: 4 MB a file, 300 a board |
+| One function on Vercel | No server to look after | Reconnecting every five minutes, a cold start, no shared real web pages |
 | One server with Docker Compose | Simple to run and to move | The machine, Postgres and Redis are single points of failure |
 
 **With more time:** Postgres with a replica, files in object storage, email for invitations and password resets, and search in the text of all boards.
