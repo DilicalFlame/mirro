@@ -290,7 +290,7 @@ export class Board {
     else if (m === 'laser') this.#drag = this.#pointing(p)
     else if (m === 'stamp') this.stampAt(p)
     else if (m === 'image') this.pickFile(p)
-    else if (m === 'comment') { const o = this.stage.hit(...p); this.comment = o ? { object_id: o.id, ...this.pinAt(o) } : { object_id: null, x: p[0], y: p[1] }; this.#used() }
+    else if (m === 'comment') { e.preventDefault(); const o = this.stage.hit(...p); this.comment = o ? { object_id: o.id, ...this.pinAt(o) } : { object_id: null, x: p[0], y: p[1] }; this.#used(); flushSync() } // open and in focus before the next key, or its letters would pick tools
     else if (m === 'sticky') { e.preventDefault(); this.note(p, 'click'); this.#used() }
     else if (m === 'text') { e.preventDefault(); this.begin(this.s.create({ type: 'text', x: Math.round(p[0]), y: Math.round(p[1] - 16), w: 240, h: 32, ...this.#in(p) }), 'click'); this.#used() }
     else if (m === 'embed') this.pick('select')
