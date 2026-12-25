@@ -1,1 +1,1 @@
-{"name":"@mirro/vercel","private":true,"type":"module","main":"index.ts","dependencies":{"@hono/node-server":"^2.1.13","@mirro/contracts":"workspace:*","@node-rs/argon2":"^2.2.2"},"devDependencies":{"rolldown":"1.5.1"}}
+{"name":"@mirro/vercel","private":true,"type":"module","main":"index.ts","dependencies":{"@hono/node-server":"^2.1.13","@mirro/contracts":"workspace:*","@node-rs/argon2":"^2.2.2","ioredis":"^6.2.0","postgres":"^4.3.0"},"devDependencies":{"rolldown":"1.5.1"}}

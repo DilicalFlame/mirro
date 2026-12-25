@@ -73,7 +73,7 @@ export const comments = new Hono<Env>()
 /* ---------- notifications and the event stream ---------- */
 const streams = new Map<string, Set<(e: string) => void>>()
 sub.subscribe('user:events').catch(() => {})
-sub.on('message', (_, raw) => { const m = JSON.parse(raw); streams.get(m.user)?.forEach(send => send(JSON.stringify(m.event))) })
+sub.on('message', (channel, raw) => { if (channel !== 'user:events') return; const m = JSON.parse(raw); streams.get(m.user)?.forEach(send => send(JSON.stringify(m.event))) })
 /** Whether a page can be shown on a board. Asked once an hour for each address, whoever asks. */
 export const frames = new Hono<Env>().use(signedIn).get('/frame', async c => {
   const link = webAddress(c.req.query('url') ?? ''); if (!link) throw new Oops(400, 'invalid', 'This is not a web address.')
@@ -102,8 +102,8 @@ export const notifications = new Hono<Env>()
   .get('/events', c => {
     const u = c.get('user').id; c.header('X-Accel-Buffering', 'no')
     return streamSSE(c, async s => {
-      const send = (e: string) => void s.writeSSE({ data: e, id: String(Date.now()) }).catch(() => {}), set = streams.get(u) ?? new Set(); set.add(send); streams.set(u, set)
-      const off = () => { set.delete(send); if (!set.size) streams.delete(u) }; s.onAbort(off)
+      const send = (e: string) => void s.writeSSE({ data: e, id: String(Date.now()) }).catch(() => {}), set = streams.get(u) ?? new Set(); set.add(send); streams.set(u, set); const deaf = inside.listen?.()
+      const off = () => { deaf?.(); set.delete(send); if (!set.size) streams.delete(u) }; s.onAbort(off)
       send(JSON.stringify({ t: 'unread', unread: await unread(u) })) // whatever was missed is in the count
       const until = ONE ? Date.now() + TURN - 20_000 : Infinity
       while (!s.aborted && !s.closed && Date.now() < until) { await s.sleep(20_000); await s.write(': still here\n\n') }

@@ -1,1 +1,1 @@
-{"name":"@mirro/sync","private":true,"type":"module","main":"index.ts","dependencies":{"@hocuspocus/extension-redis":"^4.11.0","@hocuspocus/server":"^4.11.0","@mirro/board":"workspace:*","@mirro/contracts":"workspace:*","ioredis":"^6.2.0","postgres":"^4.3.0","yjs":"13.6.33"}}
+{"name":"@mirro/sync","private":true,"type":"module","main":"index.ts","dependencies":{"@hocuspocus/extension-redis":"^4.11.0","@hocuspocus/server":"^4.11.0","@mirro/board":"workspace:*","@mirro/contracts":"workspace:*","ioredis":"^6.2.0","postgres":"^4.3.0","y-protocols":"^1.0.7","yjs":"13.6.33"}}

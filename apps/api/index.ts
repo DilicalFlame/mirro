@@ -2,7 +2,7 @@ import { serve } from '@hono/node-server'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { USER_COLOURS, newId, type Role } from '@mirro/contracts'
-import { ONE, log } from '@mirro/contracts/server'
+import { ONE, later, log } from '@mirro/contracts/server'
 import { EVAL, Oops, address, limit, missing, newSession, onError, redis, sql, sub, sync, type Env } from './core.ts'
 import { accounts, invites, workspaces } from './accounts.ts'
 import { boards, makeBoard, share } from './boards.ts'
@@ -14,6 +14,10 @@ app.onError(onError)
 app.notFound(c => onError(missing(), c))
 app.use('*', async (c, next) => { await next(); c.header('X-Content-Type-Options', 'nosniff'); if (!c.res.headers.has('cache-control')) c.header('Cache-Control', 'no-store') })
 app.use('/api/*', bodyLimit({ maxSize: 8 * 1024 * 1024, onError: c => onError(new Oops(413, 'too_large', 'This is too large to send.'), c) }))
+
+// There is no steady process on Vercel, so once an hour somebody's request brings the tidying with it.
+let tidied = !ONE
+app.use('/api/*', async (_, next) => { if (!tidied) { tidied = true; later(redis.set('tidied', '1', 'EX', 3600, 'NX').then(ok => ok ? tidy() : undefined)) } await next() })
 
 app.post('/api/eval/session', async c => {
   if (!EVAL) throw missing()
@@ -60,10 +64,10 @@ async function tidy() {
   await sql`delete from session where expires_at < now()`
   await sql`delete from board where trashed_at < now() - interval '30 days'`
   await sql`delete from workspace w where slug like 'eval-%' and created_at < now() - interval '7 days' and not exists (select 1 from board b where b.workspace_id = w.id and not b.is_eval)`
+  await sql`delete from kv where until < now()`
   await sql`delete from notification where created_at < now() - interval '90 days'`
 }
-if (ONE) void tidy().catch(() => {}) // a copy lives for minutes, so once is enough
-setInterval(() => void tidy().catch(e => log('tidy failed', { error: e })), 3_600_000).unref()
+if (!ONE) setInterval(() => void tidy().catch(e => log('tidy failed', { error: e })), 3_600_000).unref()
 const pulse = ONE ? undefined : setInterval(() => void redis.zadd('api:alive', Date.now(), ID).catch(() => {}), 2000)
 const server = ONE ? null : serve({ fetch: app.fetch, port: PORT }, () => log('api ready', { id: ID, port: PORT }))
 let stopping = false

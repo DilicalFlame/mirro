@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { randomBytes } from 'node:crypto'
 import { difference, docFrom, listObjects, lookOf, template, toSvg, type ObjectJson } from '@mirro/board'
 import { LIMITS, RANK, http, newId, type BoardObject, type Look, type Role } from '@mirro/contracts'
-import { signTicket } from '@mirro/contracts/server'
+import { ONE, signTicket } from '@mirro/contracts/server'
 import { E, Oops, SITE, accessChanged, address, body, boardFor, cur, hash, idFor, letInto, limit, linkOn, missing, need, newSession, notify, page, paged, peopleOf, redis, signedIn, sql, sync, toBoard, tooLow, who, workspace, type Board, type C, type Env, type User } from './core.ts'
 import { address as webAddress } from '@mirro/board'
 import { preview } from './frame.ts'
@@ -14,7 +14,7 @@ const SYNC = (process.env.SYNC_URL ?? SITE.replace(/^http/, 'ws') + '/sync').spl
 const out = (b: Board) => ({ id: b.id, title: b.title, role: b.role, workspace: { id: b.workspace_id, slug: b.ws_slug, name: b.ws_name, role: b.ws_role }, workspace_access: b.workspace_access, links_allowed: b.links_allowed, is_eval: b.is_eval, trashed_at: b.trashed_at, created_at: b.created_at, updated_at: b.updated_at })
 const thumb = (id: string, seq: string | null) => (seq ? `/api/boards/${id}/thumb.svg?v=${seq}` : null)
 async function presence(): Promise<Record<string, any[]>> {
-  try { const keys = (await sync.instances()).map(i => 'presence:' + i.id), all: Record<string, any[]> = {}; if (keys.length) for (const s of await redis.mget(keys)) for (const [b, l] of Object.entries<any[]>(JSON.parse(s ?? '{}'))) all[b] = [...new Map([...(all[b] ?? []), ...l].map(p => [p.id, p])).values()]; return all } catch { return {} }
+  try { const keys = ONE ? await redis.keys('presence:') : (await sync.instances()).map(i => 'presence:' + i.id), all: Record<string, any[]> = {}; if (keys.length) for (const s of await redis.mget(keys)) for (const [b, l] of Object.entries<any[]>(JSON.parse(s ?? '{}'))) all[b] = [...new Map([...(all[b] ?? []), ...l].map(p => [p.id, p])).values()]; return all } catch { return {} }
 }
 /** What a file is follows from its first bytes, never from what the sender says; SVG can carry scripts, so it is not taken. */
 const kindOf = (bytes: Buffer) => bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ? 'image/png' : bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff ? 'image/jpeg' : bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp' : /^GIF8[79]a/.test(bytes.toString('latin1', 0, 6)) ? 'image/gif' : bytes.readUInt32BE(0) === 0x1a45dfa3 ? 'audio/webm' : bytes.toString('latin1', 0, 4) === 'OggS' ? 'audio/ogg' : bytes.toString('latin1', 4, 8) === 'ftyp' ? 'audio/mp4' : null

@@ -2,9 +2,10 @@ import { Redis } from 'ioredis'
 import { Server, type Document } from '@hocuspocus/server'
 import { Redis as Relay } from '@hocuspocus/extension-redis'
 import * as Y from 'yjs'
+import { applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protocols/awareness'
 import { apply, applyRun, complete, difference, docFrom, flipRun, listObjects, lookOf, objectsOf, removal, runsOf, setText, toJson, valid, type Ops } from '@mirro/board'
 import { LIMITS, can, newId, type BoardEvent, type Ticket } from '@mirro/contracts'
-import { ONE, TICKET_LIFE, TURN, beat, env, later, log, readTicket, sameText, unbeat } from '@mirro/contracts/server'
+import { ONE, TICKET_LIFE, TURN, beat, env, inside, later, log, readTicket, sameText, unbeat } from '@mirro/contracts/server'
 
 /* The only writer. Every use of Hocuspocus is in this file. */
 const E = env('DATABASE_URL', 'REDIS_URL', 'TICKET_SECRET', 'INTERNAL_KEY', 'PUBLIC_URL')
@@ -12,7 +13,7 @@ const { sql, load, catchUp, note, flush, compact, saveVersion, delays } = await 
 type Live = import('./log.ts').Live
 const ID = process.env.INSTANCE ?? 'sync-' + process.pid, PORT = +(process.env.PORT ?? 4000)
 const URL_ = `http://${process.env.PORT ? 'localhost' : ID}:${PORT}` // in compose the service is reachable by its name
-const redis = new Redis(E.REDIS_URL, { maxRetriesPerRequest: 1 }), sub = new Redis(E.REDIS_URL), started = Date.now()
+const redis = inside.redis ?? new Redis(E.REDIS_URL, { maxRetriesPerRequest: 1 }), sub = inside.redis ?? new Redis(E.REDIS_URL), started = Date.now()
 redis.on('error', () => {}); sub.on('error', () => {}) // it reconnects by itself; edits are logged either way
 
 const live = new Map<string, Live>()
@@ -26,24 +27,6 @@ class SafeRelay extends Relay {
   // Without Redis an instance still opens boards for its own clients, and catches up when Redis is back.
   async afterLoadDocument(p: any) { await Promise.race([super.afterLoadDocument(p).catch(() => {}), new Promise(r => setTimeout(r, 2500))]) }
 }
-/** For hosted Redis, where every message counts: silent while no other instance has the board, and at most one message in 60 ms.
-    An instance that opens the board says so, and is answered with everything it lacks. */
-class QuietRelay extends (SafeRelay as any) {
-  others = new Map<string, { at: number; any: boolean }>(); sent = new Map<string, number>()
-  constructor(o: any) {
-    super(o)
-    ;(this as any).sub.on('messageBuffer', (channel: Buffer, data: Buffer) => { if (data.toString('utf8', 1, data[0] + 1) !== ID) this.others.set(channel.toString().slice('mirro:'.length), { at: Date.now(), any: true }) })
-  }
-  async flushPublish(name: string) {
-    const now = Date.now(), wait = (this.sent.get(name) ?? 0) + 60 - now, up = super.flushPublish as (n: string) => Promise<void>
-    if (wait > 0) return void setTimeout(() => void this.flushPublish(name).catch(() => {}), wait)
-    this.sent.set(name, now); if (this.sent.size > 500) { this.sent.clear(); this.others.clear() }
-    let o = this.others.get(name)
-    if (!o || now - o.at > 30_000) this.others.set(name, (o = { at: now, any: await (this as any).hasOtherSubscribers(name) }))
-    if (o.any) await up.call(this, name); else (this as any).pendingPublishes.delete(name)
-  }
-}
-
 /** The document says whether a result is undone, however that was done; the job row follows it. */
 function follow(doc: Document) {
   runsOf(doc).observe((e, tr) => {
@@ -77,7 +60,7 @@ function watch(doc: Document) {
 const server = new Server({
   port: PORT, stopOnSignals: false, quiet: true,
   websocketOptions: { maxPayload: LIMITS.message, perMessageDeflate: { threshold: 1024 } } as any,
-  extensions: [new (ONE ? (QuietRelay as unknown as typeof SafeRelay) : SafeRelay)({ createClient: () => { const r = new Redis(E.REDIS_URL, { maxRetriesPerRequest: 1 }); r.on('error', () => {}); return r }, identifier: ID, prefix: 'mirro', lockTimeout: 0, storeDelay: 0, awaitInitialSyncTimeout: 1500 })],
+  extensions: ONE ? [] : [new SafeRelay({ createClient: () => { const r = new Redis(E.REDIS_URL, { maxRetriesPerRequest: 1 }); r.on('error', () => {}); return r }, identifier: ID, prefix: 'mirro', lockTimeout: 0, storeDelay: 0, awaitInitialSyncTimeout: 1500 })],
 
   async onAuthenticate({ token, documentName, connectionConfig, requestHeaders, instance }: any) {
     const origin = requestHeaders.get('origin')
@@ -85,7 +68,7 @@ const server = new Server({
     const t = readTicket(token, E.TICKET_SECRET)
     if (!t || t.b !== documentName || t.exp - TICKET_LIFE < (changed.get(t.u) ?? 0)) throw fail('ticket')
     const d = instance.documents.get(documentName)
-    if (ONE && live.has(documentName)) await catchUp(live.get(documentName)!) // this copy may have been asleep
+    if (ONE) { const at = await redis.mget(['changed:' + t.u, 'changed:board:' + t.b]); if (at.some(x => t.exp - TICKET_LIFE < +x!)) throw fail('ticket') }
     if (d && Math.max(d.getConnectionsCount(), d.awareness.getStates().size) >= LIMITS.people) throw fail('board_full')
     connectionConfig.readOnly = !can(t.role, 'object.write')
     return { ...t, tokens: LIMITS.burst, tick: Date.now() }
@@ -101,7 +84,7 @@ const server = new Server({
     // The relay's changes are already logged by the instance that received them.
     document.on('update', (update: Uint8Array, o: any) => { if (o?.source !== 'redis' && !o?.loading) note(b, update, (o?.connection?.context ?? o?.context)?.u ?? 'server') })
   },
-  async beforeUnloadDocument({ documentName }: any) { const b = live.get(documentName); if (b) { await flush(b); await compact(b).catch(e => log('compaction failed', { board: b.id, error: e })) } },
+  async beforeUnloadDocument({ documentName }: any) { const b = live.get(documentName); if (b) { await flush(b); if (!ONE) await compact(b).catch(e => log('compaction failed', { board: b.id, error: e })) } },
   async afterUnloadDocument({ documentName, instance }: any) { if (!instance.documents.has(documentName)) live.delete(documentName) },
 
   async beforeSync({ connection, type }: any) {
@@ -122,8 +105,10 @@ const server = new Server({
     }
     for (const id of removedClients) if (foreign(id)) removedClients.delete(id)
   },
-  async onDisconnect({ documentName }: any) { const b = live.get(documentName); if (ONE && b) later(flush(b).then(() => new Promise(r => setTimeout(r, 3000)))) },
-  async connected({ documentName, connectionInstance }: any) {
+  async onDisconnect({ documentName, context }: any) { context.deaf?.(); const b = live.get(documentName); if (ONE && b) later(flush(b).then(() => (b.doc as Document).getConnections().length ? undefined : compact(b)).then(() => new Promise(r => setTimeout(r, 1000)))) },
+  async onAwarenessUpdate({ document, added, updated, removed, transactionOrigin }: any) { if (ONE && transactionOrigin?.source !== 'redis') tellAware(document, [...added, ...updated, ...removed]) },
+  async connected({ documentName, connectionInstance, context }: any) {
+    if (ONE) { context.deaf = inside.listen!(); const b = live.get(documentName); if (b) { later(catchUp(b)); later(redis.publish('who', `${ID} ${b.id}`)) } }
     if (ONE) setTimeout(() => connectionInstance?.webSocket?.close(1012, 'restarting'), TURN + Math.random() * 10_000)
     if (live.get(documentName)?.failing) connectionInstance?.sendStateless(JSON.stringify({ t: 'log', ok: false })) },
   async onStateless({ payload }: any) { // browsers report what they measured
@@ -132,6 +117,22 @@ const server = new Server({
   async onRequest({ request, response }: any) { await http(request, response); throw null },
 } as any)
 const hp = server.hocuspocus
+
+/* ---------- between copies without a relay (apps/vercel) ---------- */
+const moved = new Map<string, Set<number>>()
+/** Cursors and selections, a few times a second. Edits need no message of their own: the log announces them. */
+function tellAware(d: Document, ids: number[]) {
+  let set = moved.get(d.name); if (set) return void ids.forEach(i => set!.add(i))
+  moved.set(d.name, (set = new Set(ids)))
+  setTimeout(() => { moved.delete(d.name); later(redis.publish('aware', `${ID} ${d.name} ${Buffer.from(encodeAwarenessUpdate(d.awareness, [...set!])).toString('base64')}`)) }, 60)
+}
+if (ONE) sub.on('message', (channel, m) => {
+  if (channel === 'back') { for (const b of live.values()) { later(catchUp(b)); later(redis.publish('who', `${ID} ${b.id}`)) } return } // whatever was said before we listened
+  if (channel === 'log') { const [id, from] = m.split(' '), b = live.get(id); if (b && from !== ID) later(catchUp(b)); return }
+  const [from, id, data] = m.split(' '), d = channel === 'who' || channel === 'aware' ? live.get(id)?.doc as Document | undefined : undefined; if (!d || from === ID) return
+  if (channel === 'aware') applyAwarenessUpdate(d.awareness, Buffer.from(data, 'base64'), { source: 'redis' })
+  else if (d.getConnections().length) tellAware(d, [...d.awareness.getStates().keys()])
+})
 
 /** Closes sockets so that they come back with a new ticket. Nothing more is taken from them meanwhile. */
 function kick(board: string | null, users?: string[]) {
@@ -223,6 +224,7 @@ export async function answer(url: string, body: () => Promise<any>): Promise<{ s
 /* ---------- messages from the API and the worker ---------- */
 sub.subscribe('board:events', 'access:changed').catch(() => {})
 sub.on('message', (channel, raw) => {
+  if (channel !== 'board:events' && channel !== 'access:changed') return
   const m = JSON.parse(raw)
   if (channel === 'board:events') { hp.documents.get(m.board)?.relayStateless(JSON.stringify(m.event)); return }
   // {users, board?}: these people changed. {board}: everyone on it.

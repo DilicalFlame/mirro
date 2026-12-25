@@ -5,12 +5,12 @@ import { getConnInfo } from '@hono/node-server/conninfo'
 import { Redis } from 'ioredis'
 import postgres from 'postgres'
 import { NEEDS, can, newId, z, type Action, type BoardEvent, type Role } from '@mirro/contracts'
-import { SyncError, dbMax, dbUrl, env, syncClient } from '@mirro/contracts/server'
+import { SyncError, dbUrl, env, inside, later, syncClient } from '@mirro/contracts/server'
 
 export const E = env('DATABASE_URL', 'REDIS_URL', 'TICKET_SECRET', 'INTERNAL_KEY', 'PUBLIC_URL')
 export const ORIGINS = E.PUBLIC_URL.split(','), SITE = ORIGINS[0], EVAL = process.env.EVAL_HOOKS === '1'
-export const sql = postgres(dbUrl(E.DATABASE_URL), { max: dbMax(12), onnotice: () => {} })
-export const redis = new Redis(E.REDIS_URL, { maxRetriesPerRequest: 1 }), sub = new Redis(E.REDIS_URL)
+export const sql: ReturnType<typeof postgres> = inside.sql ?? postgres(dbUrl(E.DATABASE_URL), { max: 12, onnotice: () => {} })
+export const redis = inside.redis ?? new Redis(E.REDIS_URL, { maxRetriesPerRequest: 1 }), sub = inside.redis ?? new Redis(E.REDIS_URL)
 redis.on('error', () => {}); sub.on('error', () => {})
 export const sync = syncClient(redis, E.INTERNAL_KEY)
 
@@ -57,7 +57,7 @@ export async function who(c: Context): Promise<{ user: User; token: string } | n
   if (!head && !['GET', 'HEAD'].includes(c.req.method) && !ORIGINS.includes(c.req.header('origin') ?? '')) throw new Oops(403, 'origin', 'This request came from another site.')
   const [u] = await sql<any[]>`select u.id, u.email, u.name, u.colour, u.guest, u.notify, u.last_active_at from session s join app_user u on u.id = s.user_id where s.token_hash = ${hash(token)} and s.expires_at > now()`
   if (!u) return null
-  if (!u.last_active_at || Date.now() - u.last_active_at > 60_000) void sql`update app_user set last_active_at = now() where id = ${u.id}`.catch(() => {})
+  if (!u.last_active_at || Date.now() - u.last_active_at > 60_000) later(sql`update app_user set last_active_at = now() where id = (select id from app_user where id = ${u.id} and coalesce(last_active_at < now() - interval '1 minute', true) for update skip locked)`) // many requests at once: one of them does it, and none waits
   return { user: u, token }
 }
 export const signedIn: MiddlewareHandler<Env> = async (c, next) => {

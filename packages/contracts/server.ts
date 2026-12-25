@@ -28,12 +28,11 @@ export function readTicket(s: string, secret: string): Ticket | null {
 /** API, sync and worker in one process, where any number of copies may run and none has an address. */
 export const ONE = process.env.ONE_PROCESS === '1'
 /** Filled in by apps/vercel: the calls that otherwise go over the network or the queue. */
-export const inside: { sync?: (path: string, body: any) => Promise<{ status: number; data: any }>; work?: (job: string) => Promise<void> } = {}
+export const inside: { sync?: (path: string, body: any) => Promise<{ status: number; data: any }>; work?: (job: string) => Promise<void>; redis?: Redis; sql?: any; listen?: () => () => void } = {}
 /** Keeps a function awake until this is done, although its answer has been sent. */
 export function later(p: Promise<unknown>) { p = p.catch(() => {}); try { (globalThis as any)[Symbol.for('@vercel/request-context')]?.get?.()?.waitUntil?.(p) } catch { /* elsewhere nothing sleeps */ } }
 /** Providers add `channel_binding`, which the driver would pass on and the pooler refuse. */
 export const dbUrl = (url: string) => { const u = new URL(url); u.searchParams.delete('channel_binding'); return u.toString() }
-export const dbMax = (n: number) => (ONE ? 4 : n)
 /** A function ends after 300 seconds: sockets and streams close in good order before that, and come back. */
 export const TURN = 280_000
 
