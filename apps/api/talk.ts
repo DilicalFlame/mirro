@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { streamSSE } from 'hono/streaming'
 import { Queue } from 'bullmq'
+import { ONE, TURN, inside, later } from '@mirro/contracts/server'
 import { LIMITS, http, newId, type BoardObject, type Job, type Thread } from '@mirro/contracts'
 import { address as webAddress, wordsOf } from '@mirro/board'
 import { copy, framed } from './frame.ts'
@@ -104,14 +105,17 @@ export const notifications = new Hono<Env>()
       const send = (e: string) => void s.writeSSE({ data: e, id: String(Date.now()) }).catch(() => {}), set = streams.get(u) ?? new Set(); set.add(send); streams.set(u, set)
       const off = () => { set.delete(send); if (!set.size) streams.delete(u) }; s.onAbort(off)
       send(JSON.stringify({ t: 'unread', unread: await unread(u) })) // whatever was missed is in the count
-      while (!s.aborted && !s.closed) { await s.sleep(20_000); await s.write(': still here\n\n') }
+      const until = ONE ? Date.now() + TURN - 20_000 : Infinity
+      while (!s.aborted && !s.closed && Date.now() < until) { await s.sleep(20_000); await s.write(': still here\n\n') }
       off()
     })
   })
 
 /* ---------- the facilitator ---------- */
-export const queue = new Queue('ai', { connection: { url: E.REDIS_URL, maxRetriesPerRequest: 1, enableOfflineQueue: false } as any })
-queue.on('error', () => {})
+type Jobs = Pick<Queue, 'add' | 'remove' | 'getWaitingCount' | 'close'>
+export const queue: Jobs = ONE
+  ? { add: async (_: string, d: any) => { later(inside.work!(d.id)) }, remove: async () => 0, getWaitingCount: async () => 0, close: async () => {} } as any
+  : new Queue('ai', { connection: { url: E.REDIS_URL, maxRetriesPerRequest: 1, enableOfflineQueue: false } as any }).on('error', () => {})
 export const jobOut = (j: any): Job => ({ id: j.id, board_id: j.board_id, kind: j.kind, status: j.status, stage: j.stage, progress: j.progress, result: j.result, error: j.error, by: j.requested_by, by_name: j.by_name, object_ids: j.input.object_ids ?? [], at: j.input.at ?? null, input: { prompt: j.input.prompt, diagram_kind: j.input.diagram_kind, direction: j.input.direction, replaces: j.input.replaces }, undone: j.undone, created_at: j.created_at })
 export const oneJob = async (id: string) => (await sql<any[]>`select j.*, u.name as by_name from ai_job j join app_user u on u.id = j.requested_by where j.id = ${id}`)[0]
 async function jobFor(c: C, id: string) { const j = await oneJob(id); if (!j) throw missing(); return { j, b: await need(c, j.board_id, 'ai.run') } }
@@ -133,6 +137,7 @@ export const ai = new Hono<Env>()
       if (m.object_ids.length < 3) throw new Oops(400, 'invalid', 'Select at least three notes with text.', { fields: { object_ids: 'Select at least three notes with text.' } })
     } else if (m.kind !== 'diagram' && !objects.some(o => wordsOf(o).trim())) throw new Oops(400, 'invalid', 'There is nothing written on this board yet.')
     if ((m.object_ids?.length ?? 0) > LIMITS.aiObjects || (m.kind !== 'diagram' && objects.length > LIMITS.aiObjects && !m.object_ids)) throw new Oops(400, 'invalid', 'This is too much at once. Select up to 1,000 objects.')
+    if (ONE) await sql`update ai_job set status = 'failed', stage = null, error = 'The facilitator was interrupted.', finished_at = now() where board_id = ${b.id} and status in ('queued','running','applying') and created_at < now() - interval '5 minutes'` // its function has ended
     const [made] = await sql`insert into ai_job (id, board_id, kind, input, requested_by) values (${id}, ${b.id}, ${m.kind}, ${sql.json(m as any)}, ${u.id}) on conflict do nothing returning id`
     if (!made) throw new Oops(409, 'conflict', 'Another job is running on this board. Wait for it, or cancel it.')
     try { await queue.add(m.kind, { id }, { jobId: id, attempts: 3, backoff: { type: 'custom' }, removeOnComplete: 100, removeOnFail: 100 }) } catch { await sql`delete from ai_job where id = ${id}`; throw new Oops(503, 'unavailable', 'The facilitator is not available right now. Try again in a moment.') }

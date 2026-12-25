@@ -2,13 +2,13 @@ import { UnrecoverableError, Worker } from 'bullmq'
 import { Redis } from 'ioredis'
 import postgres from 'postgres'
 import { newId, type BoardEvent, type BoardObject } from '@mirro/contracts'
-import { env, log, syncClient } from '@mirro/contracts/server'
+import { ONE, dbMax, dbUrl, env, log, syncClient } from '@mirro/contracts/server'
 import { AskError, FAKE, MODEL, type Usage } from './ask.ts'
 import { cluster, critique, diagram, summary, type Ctx, type Outcome } from './kinds.ts'
 
 const E = env('DATABASE_URL', 'REDIS_URL', 'INTERNAL_KEY'), ID = 'worker-' + (process.env.HOSTNAME ?? '') + process.pid
 if (!FAKE && !process.env.GROQ_API_KEY && !process.env.ANTHROPIC_API_KEY) log('GROQ_API_KEY or ANTHROPIC_API_KEY is not set: jobs fail unless this machine has another sign-in')
-const sql = postgres(E.DATABASE_URL, { max: 6, onnotice: () => {} }), redis = new Redis(E.REDIS_URL, { maxRetriesPerRequest: 1 }); redis.on('error', () => {})
+const sql = postgres(dbUrl(E.DATABASE_URL), { max: dbMax(6), onnotice: () => {} }), redis = new Redis(E.REDIS_URL, { maxRetriesPerRequest: 1 }); redis.on('error', () => {})
 const sync = syncClient(redis, E.INTERNAL_KEY), KINDS = { cluster, diagram, summary, critique }
 const LABEL = { cluster: 'clustered', diagram: 'drew', summary: 'added', critique: 'left' }
 
@@ -61,17 +61,26 @@ async function run(id: string) {
   } finally { clearInterval(watch) }
 }
 
-const worker = new Worker('ai', job => run(job.data.id), { connection: { url: E.REDIS_URL, maxRetriesPerRequest: null } as any, concurrency: 4, lockDuration: 90_000, settings: { backoffStrategy: n => (n === 1 ? 2000 : 8000) } })
+async function failed(id: string, err: Error, last: boolean) {
+  if (!last) { await sql`update ai_job set stage = 'waiting to retry' where id = ${id} and status = 'running'`.catch(() => {}); return void tell(id).catch(() => {}) }
+  await sql`update ai_job set status = 'failed', stage = null, error = ${err.message.slice(0, 300)}, finished_at = now() where id = ${id} and status in ('queued','running','applying')`.catch(() => {})
+  await tell(id).catch(() => {})
+}
+const final = (e: Error) => e instanceof UnrecoverableError || e.name === 'UnrecoverableError', pause = (n: number) => (n === 1 ? 2000 : 8000)
+/** One job from start to end, for when there is no queue. */
+export async function work(id: string) {
+  for (let n = 1; ; n++) try { return await run(id) } catch (e: any) { const last = final(e) || n === 3; await failed(id, e, last); if (last) return; await new Promise(r => setTimeout(r, pause(n))) }
+}
+
+if (!ONE) {
+const worker = new Worker('ai', job => run(job.data.id), { connection: { url: E.REDIS_URL, maxRetriesPerRequest: null } as any, concurrency: 4, lockDuration: 90_000, settings: { backoffStrategy: pause } })
 worker.on('failed', async (job, err) => {
-  if (!job) return
-  const last = err instanceof UnrecoverableError || err.name === 'UnrecoverableError' || job.attemptsMade >= (job.opts.attempts ?? 1)
-  if (!last) { await sql`update ai_job set stage = 'waiting to retry' where id = ${job.data.id} and status = 'running'`.catch(() => {}); return void tell(job.data.id).catch(() => {}) }
-  await sql`update ai_job set status = 'failed', stage = null, error = ${err.message.slice(0, 300)}, finished_at = now() where id = ${job.data.id} and status in ('queued','running','applying')`.catch(() => {})
-  await tell(job.data.id).catch(() => {})
+  if (job) await failed(job.data.id, err, final(err) || job.attemptsMade >= (job.opts.attempts ?? 1))
 })
 worker.on('error', () => {})
 const pulse = setInterval(() => void redis.zadd('worker:alive', Date.now(), ID).catch(() => {}), 2000)
 log('worker ready', { id: ID, model: FAKE ? 'fake' : MODEL })
 async function stop() { clearInterval(pulse); await redis.zrem('worker:alive', ID).catch(() => {}); setTimeout(() => process.exit(0), 15_000).unref(); await worker.close(); await sql.end({ timeout: 3 }); process.exit(0) }
 process.on('SIGTERM', stop); process.on('SIGINT', stop)
+}
 process.on('unhandledRejection', e => log('unhandled', { error: e }))

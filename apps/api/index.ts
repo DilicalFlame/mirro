@@ -2,14 +2,14 @@ import { serve } from '@hono/node-server'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { USER_COLOURS, newId, type Role } from '@mirro/contracts'
-import { log } from '@mirro/contracts/server'
+import { ONE, log } from '@mirro/contracts/server'
 import { EVAL, Oops, address, limit, missing, newSession, onError, redis, sql, sub, sync, type Env } from './core.ts'
 import { accounts, invites, workspaces } from './accounts.ts'
 import { boards, makeBoard, share } from './boards.ts'
 import { ai, comments, frames, notifications, queue } from './talk.ts'
 import { votes } from './votes.ts'
 
-const app = new Hono<Env>(), ID = process.env.INSTANCE ?? 'api-' + process.pid, PORT = +(process.env.PORT ?? 3000)
+export const app = new Hono<Env>(), ID = process.env.INSTANCE ?? 'api-' + process.pid, PORT = +(process.env.PORT ?? 3000)
 app.onError(onError)
 app.notFound(c => onError(missing(), c))
 app.use('*', async (c, next) => { await next(); c.header('X-Content-Type-Options', 'nosniff'); if (!c.res.headers.has('cache-control')) c.header('Cache-Control', 'no-store') })
@@ -41,7 +41,7 @@ const p95 = (l: number[]) => (l.length ? Math.round(l.sort((a, b) => a - b)[Math
 let last: { at: number; data: any } | null = null
 app.get('/api/status', async c => {
   if (last && Date.now() - last.at < 1000) return c.json(last.data)
-  const alive = (k: string) => redis.zcount(k, Date.now() - 5000, '+inf').catch(() => 0)
+  const alive = async (k: string) => ONE ? 1 : redis.zcount(k, Date.now() - 5000, '+inf').catch(() => 0)
   const [ok, inst, api, worker, waiting] = await Promise.all([checks(), sync.instances(true), alive('api:alive'), alive('worker:alive'), queue.getWaitingCount().catch(() => null)])
   const s = (await Promise.all(inst.map(i => sync.call(i.url + '/internal/stats', 'GET', undefined, 2000).catch(() => null)))).filter(Boolean)
   const data = {
@@ -62,15 +62,16 @@ async function tidy() {
   await sql`delete from workspace w where slug like 'eval-%' and created_at < now() - interval '7 days' and not exists (select 1 from board b where b.workspace_id = w.id and not b.is_eval)`
   await sql`delete from notification where created_at < now() - interval '90 days'`
 }
+if (ONE) void tidy().catch(() => {}) // a copy lives for minutes, so once is enough
 setInterval(() => void tidy().catch(e => log('tidy failed', { error: e })), 3_600_000).unref()
-const pulse = setInterval(() => void redis.zadd('api:alive', Date.now(), ID).catch(() => {}), 2000)
-const server = serve({ fetch: app.fetch, port: PORT }, () => log('api ready', { id: ID, port: PORT }))
+const pulse = ONE ? undefined : setInterval(() => void redis.zadd('api:alive', Date.now(), ID).catch(() => {}), 2000)
+const server = ONE ? null : serve({ fetch: app.fetch, port: PORT }, () => log('api ready', { id: ID, port: PORT }))
 let stopping = false
 async function stop() {
   if (stopping) return
   stopping = true; clearInterval(pulse); setTimeout(() => process.exit(0), 5000).unref()
-  await redis.zrem('api:alive', ID).catch(() => {}); server.close(); (server as any).closeIdleConnections?.()
+  await redis.zrem('api:alive', ID).catch(() => {}); server?.close(); (server as any)?.closeIdleConnections?.()
   await queue.close().catch(() => {}); await sql.end({ timeout: 3 }); redis.disconnect(); sub.disconnect(); process.exit(0)
 }
-process.on('SIGTERM', stop); process.on('SIGINT', stop)
+if (!ONE) { process.on('SIGTERM', stop); process.on('SIGINT', stop) } // the sync part leaves in order for both
 process.on('unhandledRejection', e => log('unhandled', { error: e }))

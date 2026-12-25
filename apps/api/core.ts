@@ -5,11 +5,11 @@ import { getConnInfo } from '@hono/node-server/conninfo'
 import { Redis } from 'ioredis'
 import postgres from 'postgres'
 import { NEEDS, can, newId, z, type Action, type BoardEvent, type Role } from '@mirro/contracts'
-import { SyncError, env, syncClient } from '@mirro/contracts/server'
+import { SyncError, dbMax, dbUrl, env, syncClient } from '@mirro/contracts/server'
 
 export const E = env('DATABASE_URL', 'REDIS_URL', 'TICKET_SECRET', 'INTERNAL_KEY', 'PUBLIC_URL')
 export const ORIGINS = E.PUBLIC_URL.split(','), SITE = ORIGINS[0], EVAL = process.env.EVAL_HOOKS === '1'
-export const sql = postgres(E.DATABASE_URL, { max: 12, onnotice: () => {} })
+export const sql = postgres(dbUrl(E.DATABASE_URL), { max: dbMax(12), onnotice: () => {} })
 export const redis = new Redis(E.REDIS_URL, { maxRetriesPerRequest: 1 }), sub = new Redis(E.REDIS_URL)
 redis.on('error', () => {}); sub.on('error', () => {})
 export const sync = syncClient(redis, E.INTERNAL_KEY)

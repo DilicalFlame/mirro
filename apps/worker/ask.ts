@@ -10,15 +10,17 @@ export type Usage = { model: string; input: number; output: number; ms: number; 
 /** `retry` is for timeouts, rate limits and server errors only. */
 export class AskError extends Error { retry: boolean; constructor(message: string, retry: boolean) { super(message); this.retry = retry } }
 
+const SMALL = 'openai/gpt-oss-20b'
 let client: Anthropic | null = null
 /** Groq holds the answer to the schema, but cannot stream it then: the progress moves by the clock. */
 async function groq<T extends z.ZodType>(name: string, schema: T, system: string, input: unknown, usage: Usage, onLength: (chars: number) => void, signal: AbortSignal): Promise<z.output<T>> {
   const at = Date.now(), tick = setInterval(() => onLength((Date.now() - at) / 5), 400)
-  try {
-    const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+  const call = (model: string) => fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST', headers: { authorization: 'Bearer ' + GROQ, 'content-type': 'application/json' }, signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
-      body: JSON.stringify({ model: MODEL, reasoning_effort: 'low', max_completion_tokens: 4000, messages: [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(input) }], response_format: { type: 'json_schema', json_schema: { name, strict: true, schema: z.toJSONSchema(schema) } } }),
+      body: JSON.stringify({ model, reasoning_effort: 'low', max_completion_tokens: 4000, messages: [{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(input) }], response_format: { type: 'json_schema', json_schema: { name, strict: true, schema: z.toJSONSchema(schema) } } }),
     })
+  try {
+    let r = await call(MODEL); if (r.status === 429 && MODEL !== SMALL) r = await call(SMALL) // each model has a limit of its own
     if (r.status === 401 || r.status === 403) throw new AskError('The facilitator is not set up on this server.', false)
     if (r.status === 413) throw new AskError('This is too much for the facilitator at once. Select fewer objects.', false)
     if (!r.ok) throw new AskError('The facilitator did not answer.', r.status === 429 || r.status >= 500)
