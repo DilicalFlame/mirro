@@ -242,6 +242,9 @@ const pulse = ONE
   ? setInterval(() => { const p = presence(); if (p !== '{}') redis.set('presence:' + ID, p, 'EX', 15).catch(() => {}) }, 10_000)
   : setInterval(() => { beat(redis, ID, URL_).catch(() => {}); redis.set('presence:' + ID, presence(), 'EX', 4).catch(() => {}) }, 1000)
 export const sockets = server.httpServer
+// The balancer prefers whoever has the fewest connections, which is the one that is leaving: it takes nobody new.
+const raw = new Set<import('node:stream').Duplex>()
+if (!ONE) sockets.prependListener('upgrade', (_, s) => { if (stopping) s.destroy(); else { raw.add(s); s.on('close', () => raw.delete(s)) } })
 if (!ONE) { await server.listen(); await beat(redis, ID, URL_).catch(() => {}) }
 log('sync ready', { id: ID, port: PORT })
 
@@ -252,6 +255,7 @@ async function stop() {
   await unbeat(redis, ID, URL_).catch(() => {}); await redis.del('presence:' + ID).catch(() => {})
   await Promise.all([...live.values()].map(b => flush(b).catch(e => log('unsaved on exit, browsers still hold it', { board: b.id, error: e }))))
   for (const d of hp.documents.values()) for (const c of d.getConnections()) c.webSocket.close(1012, 'restarting')
+  setTimeout(() => raw.forEach(s => s.destroy()), 300) // those that were still logging in; what they had to say they say again
   await Promise.all([...held.keys()].map(release))
   await Promise.all([...live.values()].map(b => flush(b).then(() => compact(b)).catch(() => {})))
   await server.destroy().catch(() => {})

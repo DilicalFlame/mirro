@@ -21,7 +21,11 @@ const outsiders = [s.viewer_token, s.commenter_token].map(t => join(t, s.board_i
 const refused = await Promise.all([s.viewer_token, s.commenter_token].map(t => call(t, 'POST', O, { type: 'sticky', x: 0, y: 0 })))
 await Promise.all(jobs); say(`${ids.size} objects written, REST p95 ${lat.sort((a, b) => a - b)[Math.floor(lat.length * .95)].toFixed(0)} ms`)
 const norm = (l: any[]) => JSON.stringify([...l].sort((a, b) => (a.id < b.id ? -1 : 1)).map(o => Object.fromEntries(Object.entries(o).sort()))), read = async () => (await rest('GET', O, undefined)).body.objects
-await until(async () => { const r = norm(await read()); return six.every(c => norm(listObjects(c.doc)) === r) }, 30_000, 'everyone to agree')
+await until(async () => { const r = norm(await read()); return six.every(c => norm(listObjects(c.doc)) === r) }, 30_000, 'everyone to agree').catch(async e => {
+  const l: any[] = await read(), by = new Map(l.map(o => [o.id, o]))
+  six.forEach((c, i) => { const m = listObjects(c.doc), here = new Map(m.map(o => [o.id, o])); console.error(`editor ${i}: ${m.length} of ${l.length} (written ${ids.size}), status ${c.socket.status}, missing ${l.filter(o => !here.has(o.id)).map(o => o.id).slice(0, 5)}, only here ${m.filter(o => !by.has(o.id)).map(o => o.id).slice(0, 5)}, different ${m.filter(o => by.has(o.id) && norm([o]) !== norm([by.get(o.id)])).map(o => o.id).slice(0, 5)}`) })
+  throw e
+})
 const seventh = await join(s.viewer_token, s.board_id), final = await read(), have = new Set(final.map((o: any) => o.id))
 assert([...ids].every(i => have.has(i)), `all ${ids.size} acknowledged objects are in REST`); assert(have.size === ids.size, 'and nothing else is')
 assert([...six, seventh].every(c => norm(listObjects(c.doc)) === norm(final)), 'seven clients hold the same objects with the same fields')
