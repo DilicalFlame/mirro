@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
 import { z } from '@mirro/contracts'
+import { setTimeout as pause } from 'node:timers/promises'
 import { fake } from './fake.ts'
 
 /* The one place that talks to the model. It returns meaning, never coordinates. */
@@ -21,7 +22,15 @@ async function groq<T extends z.ZodType>(name: string, schema: T, system: string
       body: JSON.stringify({ model, reasoning_effort: 'low', max_completion_tokens: 4000, messages: [{ role: 'system', content: system + ONLY }, { role: 'user', content: JSON.stringify(input) }], response_format: { type: 'json_schema', json_schema: { name, strict: true, schema: z.toJSONSchema(schema) } } }),
     })
   try {
-    let r = await call(MODEL); if (r.status === 429 && MODEL !== SMALL) r = await call(SMALL) // each model has a limit of its own
+    // Each model has a limit of its own. When both are used up, wait as long as they ask, with some spread, since other jobs wait too.
+    let r: Response
+    for (;;) {
+      r = await call(MODEL); if (r.status !== 429) break
+      let wait = +(r.headers.get('retry-after') ?? 5)
+      if (MODEL !== SMALL) { r = await call(SMALL); if (r.status !== 429) break; wait = Math.min(wait, +(r.headers.get('retry-after') ?? 5)) }
+      if (Date.now() - at + wait * 1000 > 90_000) throw new AskError('The facilitator has reached its limit for now. Try again later.', false)
+      await pause(wait * 1000 + Math.random() * 3000, undefined, { signal })
+    }
     if (r.status === 401 || r.status === 403) throw new AskError('The facilitator is not set up on this server.', false)
     if (r.status === 413) throw new AskError('This is too much for the facilitator at once. Select fewer objects.', false)
     if (r.status === 400 && (await r.clone().text()).includes('json_validate_failed')) throw new AskError('The facilitator gave an answer that could not be used.', true)

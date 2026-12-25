@@ -158,7 +158,7 @@ export async function summary(c: Ctx): Promise<Outcome> {
   const a = await checked(c, 'summary', Summary, `You summarise a team's board for people who were not in the room.
 - headline: one plain sentence with the main conclusion.
 - points: up to 5 short sentences. Say what the notes say, and no more.
-- actions: things somebody should do. Each cites the ids of the notes it comes from in source_ids. Fill owner and due only when a cited note states them, in the same words. Otherwise use null.
+- actions: things somebody should do. A note that says who will do something, or by when, is always one. Each cites the ids of the notes it comes from in source_ids. Fill owner and due only when a cited note states them, in the same words. Otherwise use null.
 - Use the language most of the notes are written in.
 ${DATA}`, input, r => (r.headline.trim() ? [] : ['The headline is empty.']))
   await c.stage('checking', 75)
