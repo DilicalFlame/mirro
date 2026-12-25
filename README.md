@@ -219,7 +219,7 @@ CI runs all of them except the last against the production images, and scans the
 - There is no email. Invitations are links to copy, and there is no password reset by mail. Addresses are not verified either: inviting an email lets in whoever signed up with it.
 - Speech becomes text through the browser's own recognition. Where a browser has none, you get the recording. Recent versions of Chrome recognise many languages on the device; elsewhere the browser may send the audio to its vendor, and Mirro asks before that.
 - PDFs use Helvetica. Lines with emoji or other scripts go in as pictures, so they cannot be selected.
-- Pictures need a connection to be added: up to 5 MB each and 300 a board, kept in Postgres. An older version in the history is shown in the board's present look.
+- Pictures need a connection to be added: up to 4 MB each and 300 a board, kept in Postgres. An older version in the history is shown in the board's present look.
 - When two people type in the same table cell, the last one wins. Other text is merged letter by letter.
 - The API can make a table with its cells, but not change them afterwards.
 - An open page lies above everything else on the board.

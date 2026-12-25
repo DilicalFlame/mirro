@@ -8,3 +8,4 @@ playwright-report
 backup*.dump
 graphify-out
 .playwright
+.vercel

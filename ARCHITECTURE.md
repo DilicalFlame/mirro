@@ -221,7 +221,7 @@ The schema is in [`db/`](db). Inside the document:
 | Our own undo instead of `Y.UndoManager` for objects | Undo respects others' later changes, and AI edits are undoable by everyone | More code to test |
 | Canvas instead of DOM elements | 2,000 objects pan smoothly | Text editing and accessibility need their own layer: a text field and a list for screen readers |
 | AI results are laid out by code | No overlaps, no made-up positions, testable without a model | Less freedom in how a result looks |
-| Files in Postgres | One thing to back up | Not for large media: 5 MB a file, 300 a board |
+| Files in Postgres | One thing to back up | Not for large media: 4 MB a file, 300 a board |
 | One server with Docker Compose | Simple to run and to move | The machine, Postgres and Redis are single points of failure |
 
 **With more time:** Postgres with a replica, files in object storage, email for invitations and password resets, and search in the text of all boards.
