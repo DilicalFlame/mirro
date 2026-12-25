@@ -516,7 +516,7 @@ export class Board {
   /* ---------- pen, eraser and laser ---------- */
   #inking(p: Pt, marker: boolean): Drag {
     const ink: Ink = (this.#ink = { pts: [p], colour: marker ? this.kit.marker : this.kit.pen, size: (marker ? MARKER : PEN)[this.kit.width - 1], marker, shape: null }), id = newId('k'), px = () => 1 / this.stage.cam.z; let hold: any, rest = p, sent = 0, at = 0
-    const share = () => { const n = sent, part = ink.pts.slice(n, n + 300); this.s.share('ink', { id, c: ink.colour, w: this.kit.width, m: marker, n, p: part.flatMap(q => [+q[0].toFixed(1), +q[1].toFixed(1)]) }); sent = n + part.length; at = performance.now() }
+    const share = () => { const n = Math.max(0, sent - 150), part = ink.pts.slice(n, n + 300); /* some that were sent before go again: servers pass on the newest message only */ this.s.share('ink', { id, c: ink.colour, w: this.kit.width, m: marker, n, p: part.flatMap(q => [+q[0].toFixed(1), +q[1].toFixed(1)]) }); sent = n + part.length; at = performance.now() }
     const wait = (q: Pt) => { clearTimeout(hold); rest = q; hold = setTimeout(() => { ink.shape = guess(ink.pts); if (ink.shape) { navigator.vibrate?.(8); this.stage.wake() } }, 550) } // hold still, and the stroke becomes the shape it was meant to be
     wait(p)
     return {
