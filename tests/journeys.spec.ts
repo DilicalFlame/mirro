@@ -141,7 +141,7 @@ test('Tools: a live cursor is the tool in hand, strokes show while they are draw
   await b.mouse.move(600, 300); await soon(() => seen(606, 309)).toBe(255) // the arrow points up and to the left
   await b.keyboard.press('p'); await soon(() => seen(606, 309)).toBeLessThan(120); expect(await seen(610, 290)).toBe(255) // the pen stands on its tip
   await b.mouse.down(); await b.mouse.move(800, 300, { steps: 12 }); await b.waitForTimeout(80); await b.mouse.move(804, 300); await soon(() => seen(700, 300)).toBeGreaterThan(100); expect(await draws()).toEqual([]) // on the other screen, and not on the board yet
-  await b.mouse.up(); await soon(draws).toMatchObject([{ type: 'draw' }])
+  await b.mouse.move(812, 312); await b.mouse.up(); await soon(draws).toMatchObject([{ type: 'draw' }]) // moved on, or a slow connection makes it a pen held still
   await b.mouse.move(500, 500); await b.mouse.down(); for (let i = 1; i <= 40; i++) await b.mouse.move(600 - 100 * Math.cos(i / 6.4), 500 + 60 * Math.sin(i / 6.4)); await b.waitForTimeout(750); await b.mouse.up(); await soon(async () => (await draws()).map(o => o.type).sort()).toEqual(['draw', 'ellipse'])
   await b.keyboard.press('x'); await drag(b, { x: 700, y: 280 }, 0, 50); await soon(async () => (await draws()).map(o => o.type)).toEqual(['ellipse']); await b.keyboard.press('Control+z'); await soon(async () => (await draws()).length).toBe(2)
 })
