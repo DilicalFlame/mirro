@@ -7,7 +7,7 @@ import { AskError, FAKE, MODEL, type Usage } from './ask.ts'
 import { cluster, critique, diagram, summary, type Ctx, type Outcome } from './kinds.ts'
 
 const E = env('DATABASE_URL', 'REDIS_URL', 'INTERNAL_KEY'), ID = 'worker-' + (process.env.HOSTNAME ?? '') + process.pid
-if (!FAKE && !process.env.ANTHROPIC_API_KEY) log('ANTHROPIC_API_KEY is not set: jobs fail unless this machine has another sign-in')
+if (!FAKE && !process.env.GROQ_API_KEY && !process.env.ANTHROPIC_API_KEY) log('GROQ_API_KEY or ANTHROPIC_API_KEY is not set: jobs fail unless this machine has another sign-in')
 const sql = postgres(E.DATABASE_URL, { max: 6, onnotice: () => {} }), redis = new Redis(E.REDIS_URL, { maxRetriesPerRequest: 1 }); redis.on('error', () => {})
 const sync = syncClient(redis, E.INTERNAL_KEY), KINDS = { cluster, diagram, summary, critique }
 const LABEL = { cluster: 'clustered', diagram: 'drew', summary: 'added', critique: 'left' }
