@@ -29,7 +29,8 @@ export class Room {
     p.on('crash', () => this.end('crashed'))
     p.on('dialog', d => { this.#note(d.message().slice(0, 300)); void (d.type() === 'alert' || d.type() === 'beforeunload' ? d.accept() : d.dismiss()).catch(() => {}) })
     p.on('filechooser', () => this.#note('Files cannot be sent from here.')); p.on('download', d => { this.#note('Files cannot be saved from here.'); void d.cancel().catch(() => {}) })
-    p.on('framenavigated', f => { if (f === p.mainFrame()) void this.#say() }); p.on('load', () => this.#say()); p.on('domcontentloaded', () => this.#say())
+    // another site means another renderer, and pictures asked of the one before may never come
+    p.on('framenavigated', f => { if (f !== p.mainFrame()) return; void this.#say(); if (p === this.#page) void this.#cdp?.send('Page.stopScreencast').then(() => this.#cast()).catch(() => {}) }); p.on('load', () => this.#say()); p.on('domcontentloaded', () => this.#say())
   }
   /** A page that opens another one, to sign in for example, steps back until that one closes. */
   #show() {
