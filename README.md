@@ -13,6 +13,10 @@
 ![Postgres](https://img.shields.io/badge/Postgres-4169E1?logo=postgresql&logoColor=white)
 ![Redis](https://img.shields.io/badge/Redis-DC382D?logo=redis&logoColor=white)
 
+### [Open the live app → mirro-fawn.vercel.app](https://mirro-fawn.vercel.app)
+
+Log in as `ana@northwind.example` with `mirro-demo-2026`, or [look in as a guest](https://mirro-fawn.vercel.app/s/demo).
+
 [Setup](#setup) · [Test logins](#test-logins) · [Feature status](#feature-status) · [Test hooks](#test-hooks) · [Tests](#tests) · [AI usage log](#ai-usage-log) · [**Architecture**](ARCHITECTURE.md)
 
 </div>
@@ -75,7 +79,7 @@ Every setting is in [`.env.example`](.env.example).
 
 ## Test logins
 
-The seed command above creates the Northwind workspace. These accounts hold demo data only.
+They work on the [live app](https://mirro-fawn.vercel.app). On your own copy, the seed command above creates them. The accounts hold demo data only.
 
 | Email | Password | Role |
 |---|---|---|
@@ -96,14 +100,14 @@ To see live editing, log in as Ana and as Ben in two different browsers and open
 | **M3** | CRDT sync, live cursors with names, 10+ editors, offline edits merge | ✅ | `apps/sync` |
 | **M4** | Snapshot compaction, version history with restore, 2,000 objects in under 2 seconds | ✅ | `apps/sync/log.ts` |
 | **M5** | Comments and mentions on objects, notifications | ✅ | `apps/api/talk.ts` |
-| **M6** | AI: cluster notes, text to diagram, summary with action items; async with progress, synced, undoable | 🟡 | `apps/worker` |
+| **M6** | AI: cluster notes, text to diagram, summary with action items; async with progress, synced, undoable | ✅ | `apps/worker` |
 | **G1** | Export to PNG, SVG and PDF; templates | ✅ | `apps/web/src/panels/Export.svelte` |
 | **G2** | Smooth panning at 2,000 objects | ✅ | `tests/load.spec.ts` |
 | **Bonus** | Voice to sticky notes | ✅ | `apps/web/src/panels/Voice.svelte` |
-| **Bonus** | "Critique my design", which leaves comments | 🟡 | `apps/worker/kinds.ts` |
+| **Bonus** | "Critique my design", which leaves comments | ✅ | `apps/worker/kinds.ts` |
 | **Bonus** | Realtime across two server instances with Redis | ✅ | `compose.yml` |
 
-✅ built and covered by automated tests. 🟡 built, tested from start to finish with fixed answers, and its answers checked on GPT-OSS 120B at Groq; the run of both together on the live site is still to be recorded here. The voice test uses simulated speech.
+✅ built and covered by automated tests. Those use fixed AI answers; on 26 December all four AI features were also run on the live app with GPT-OSS at Groq. Each finished in 2 to 3 seconds and showed up for a second person, and undoing the first three put the board back as it was. The voice test uses simulated speech.
 
 **Measured** on 26 December 2026, on one Windows PC running the production containers:
 
@@ -114,6 +118,14 @@ To see live editing, log in as Ana and as Ben in two different browsers and open
 | 300 creates at once, then 600 patches at once | 1.0 s and 1.0 s, no lost edits |
 | Board with 2,000 objects, first paint | 0.6 to 0.9 s |
 | The same board while panning | 95% of frames within 7.1 ms |
+
+**On the live app**, the same day, over the internet from one PC:
+
+| Check | Result |
+|---|---|
+| Six editors and the REST API writing at once, one editor going offline and back | 600 of 600 objects, the same for all seven clients |
+| 300 creates at once, then 600 patches at once | 1.5 s and 2.1 s, no lost edits |
+| An edit or a cursor reaching the others | 0.1 to 0.2 s |
 
 <details>
 <summary><b>Everything you can do on a board</b></summary>
@@ -171,7 +183,7 @@ The diagram, the data model and the trade-offs are in [**ARCHITECTURE.md**](ARCH
 
 ## Tests
 
-With `pnpm dev` running (add `AI_FAKE=1`), or against any deployment by setting `BASE`. Two of the browser tests, for offline work and for copies of web pages, need the built application: use `BASE=http://localhost` with the containers.
+With `pnpm dev` running (add `AI_FAKE=1`), or against any deployment by setting `BASE`. Two of the browser tests, for offline work and for copies of web pages, need the built application: use `BASE=http://localhost` with the containers. Two others cannot pass on the live app: one counts the shapes of the fixed AI answer, and one opens a shared real web page.
 
 ```sh
 pnpm check          # types
@@ -199,15 +211,15 @@ CI runs all of them except the last against the production images, and scans the
 | 24 Dec | Tables, web pages on the board, voice notes, groups, Mermaid | Requested features |
 | 24 Dec | Shared real web pages, with sound | Requested features |
 | 26 Dec | Check against the brief, two unreliable tests fixed, README, architecture document, screenshots | The brief and the submission checklist |
-| 26 Dec | Groq for the facilitator, one-function build for Vercel | Use Groq for the AI, and deploy to Vercel |
+| 26 Dec | Groq for the facilitator, one-function build for Vercel without Redis, load tests on the live app | Use Groq for the AI, and deploy to Vercel |
 
 ## Deploy to Vercel
 
-[`apps/vercel`](apps/vercel) puts the API, the sync service and the facilitator into one function, and the client beside it as static files. It needs a Postgres and a Redis that Vercel can reach. Without `REDIS_URL` and `DATABASE_URL` the pages open, but nobody can log in.
+[`apps/vercel`](apps/vercel) puts the API, the sync service and the facilitator into one function, and the client beside it as static files. It needs a Postgres that Vercel can reach, such as Neon's free plan, and no Redis. Without `DATABASE_URL` the pages open, but nobody can log in.
 
 ```sh
 vercel link
-vercel env add NAME production     # PUBLIC_URL, DATABASE_URL, REDIS_URL, TICKET_SECRET, INTERNAL_KEY, GROQ_API_KEY, AI_FAKE=0, EVAL_HOOKS=1
+vercel env add NAME production     # PUBLIC_URL, DATABASE_URL, TICKET_SECRET, INTERNAL_KEY, GROQ_API_KEY, AI_FAKE=0, EVAL_HOOKS=1
 DATABASE_URL=... node db/migrate.ts
 vercel deploy --prod
 ```
@@ -231,6 +243,7 @@ What differs from the containers: shared real web pages are not offered, since t
 ## Known limits
 
 - On Groq's free plan the facilitator gets 8,000 tokens a minute and 100 requests a day for each of its two models. A job waits up to 90 seconds for its turn, then says that the limit is reached.
+- The live app runs on free plans of Vercel, Neon and Groq. After a quiet time the first answer may take a few seconds, and a very large burst of requests may wait for the small database.
 - With Docker Compose, one server is one point of failure. Postgres and Redis run once.
 - 10,000 objects and 100 people per board are enforced limits; tests go up to 2,000 objects and seven clients.
 - There is no email. Invitations are links to copy, and there is no password reset by mail. Addresses are not verified either: inviting an email lets in whoever signed up with it.
